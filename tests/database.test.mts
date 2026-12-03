@@ -4,6 +4,14 @@ import { test } from 'node:test';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import { migrateDatabase } from '../src/database/migrations.ts';
+import {
+  archiveExercise,
+  createCustomExercise,
+  listActiveExercises,
+  updateCustomExercise,
+  type CustomExerciseInput,
+} from '../src/database/exercise-repository.ts';
+import { seedExercises } from '../src/database/seed-exercises.ts';
 
 const NOW = '2026-01-01T00:00:00.000Z';
 const LATER = '2026-01-01T01:00:00.000Z';
@@ -17,6 +25,13 @@ function createTestDatabase() {
     getFirstAsync: async <T>(source: string, params: SQLInputValue[] = []): Promise<T | null> => {
       const row = sqlite.prepare(source).get(...params) as T | undefined;
       return row ?? null;
+    },
+    getAllAsync: async <T>(source: string, params: SQLInputValue[] = []): Promise<T[]> => {
+      return sqlite.prepare(source).all(...params) as T[];
+    },
+    runAsync: async (source: string, params: SQLInputValue[] = []) => {
+      const result = sqlite.prepare(source).run(...params);
+      return { changes: Number(result.changes), lastInsertRowId: Number(result.lastInsertRowid) };
     },
     withTransactionAsync: async (operation: () => Promise<void>) => {
       sqlite.exec('BEGIN');
@@ -210,4 +225,115 @@ test('foreign keys preserve referenced exercises but allow unreferenced deletion
   insertExercise(sqlite, 'ex_unreferenced');
   const result = sqlite.prepare("DELETE FROM exercises WHERE id = 'ex_unreferenced'").run();
   assert.equal(result.changes, 1);
+});
+
+function customInput(name = 'Custom Test Press'): CustomExerciseInput {
+  return {
+    name,
+    muscleGroup: 'Chest',
+    equipment: 'Dumbbell',
+    movementPattern: 'Horizontal Push',
+    description: null,
+  };
+}
+
+test('seeding twice keeps 21 unique built-in exercises', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+
+  await seedExercises(db);
+  await seedExercises(db);
+
+  const exercises = await listActiveExercises(db);
+  assert.equal(exercises.length, 21);
+  assert.equal(new Set(exercises.map((exercise) => exercise.id)).size, 21);
+  assert.equal(new Set(exercises.map((exercise) => exercise.name.toLowerCase())).size, 21);
+  assert.ok(exercises.every((exercise) => !exercise.isCustom));
+  assert.ok(exercises.some((exercise) => exercise.name === 'Bench Press'));
+  assert.ok(exercises.some((exercise) => exercise.name === 'Plank'));
+});
+
+test('custom exercise creation returns a stable ID and appears in active listing', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+
+  const created = await createCustomExercise(db, customInput('  Custom Test Press  '));
+
+  assert.match(created.id, /^[0-9a-f]{32}$/);
+  assert.equal(created.name, 'Custom Test Press');
+  assert.equal(created.isCustom, true);
+  assert.equal(created.createdAt, created.updatedAt);
+  const active = await listActiveExercises(db);
+  assert.ok(active.some((exercise) => exercise.id === created.id));
+});
+
+test('repository updates custom exercises but rejects built-in edits', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const created = await createCustomExercise(db, customInput());
+
+  await updateCustomExercise(db, created.id, {
+    ...customInput('Updated Test Press'),
+    description: 'Updated instructions',
+  });
+
+  const active = await listActiveExercises(db);
+  const updated = active.find((exercise) => exercise.id === created.id);
+  assert.equal(updated?.name, 'Updated Test Press');
+  assert.equal(updated?.description, 'Updated instructions');
+  await assert.rejects(
+    updateCustomExercise(db, 'ex_bench_press', customInput('Renamed Built-In')),
+    /Custom exercise not found or already archived/,
+  );
+  const builtIn = sqlite
+    .prepare("SELECT name FROM exercises WHERE id = 'ex_bench_press'")
+    .get() as { name: string };
+  assert.equal(builtIn.name, 'Bench Press');
+});
+
+test('archiving hides an exercise without deleting its record', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const created = await createCustomExercise(db, customInput());
+
+  await archiveExercise(db, created.id);
+
+  const active = await listActiveExercises(db);
+  assert.ok(!active.some((exercise) => exercise.id === created.id));
+  const archived = sqlite
+    .prepare('SELECT archived_at FROM exercises WHERE id = ?')
+    .get(created.id) as { archived_at: string | null };
+  assert.equal(typeof archived.archived_at, 'string');
+  await assert.rejects(archiveExercise(db, created.id), /Exercise not found or already archived/);
+});
+
+test('blank required exercise fields reject without inserting a row', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+
+  await assert.rejects(createCustomExercise(db, customInput('   ')), /required/);
+
+  const count = sqlite.prepare('SELECT COUNT(*) AS count FROM exercises').get() as { count: number };
+  assert.equal(count.count, 21);
+});
+
+test('exercise names reject case-insensitive duplicates', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+
+  await assert.rejects(
+    createCustomExercise(db, customInput('bench press')),
+    /An exercise with this name already exists/,
+  );
 });
