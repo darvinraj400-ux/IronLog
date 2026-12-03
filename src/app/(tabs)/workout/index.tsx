@@ -7,11 +7,10 @@ import { ThemedText } from '@/components/themed-text';
 import { AppButton } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Screen } from '@/components/ui/screen';
+import { WorkoutSession } from '@/components/workout-session';
 import { Colors, Spacing } from '@/constants/theme';
 import { listRoutines, type RoutineSummary } from '@/database/routine-repository';
 import {
-  cancelWorkout,
-  finishWorkout,
   getActiveWorkout,
   startEmptyWorkout,
   startWorkoutFromRoutine,
@@ -23,7 +22,6 @@ export default function WorkoutScreen() {
   const [workout, setWorkout] = useState<Workout | null | undefined>(undefined);
   const [routines, setRoutines] = useState<RoutineSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [busy, setBusy] = useState(false);
   const requestId = useRef(0);
   const busyRef = useRef(false);
@@ -140,58 +138,10 @@ export default function WorkoutScreen() {
   );
 
   return (
-    <Screen title={workout.name} description="Workout in progress.">
-      <Card>
-        <ThemedText>
-          {workout.exercises.length} {workout.exercises.length === 1 ? 'exercise' : 'exercises'} ·{' '}
-          {completedSets}/{totalSets} sets
-        </ThemedText>
-        <ThemedText themeColor="textSecondary">
-          The full session screen arrives in the next task.
-        </ThemedText>
-      </Card>
-
-      {error ? (
-        <ThemedText themeColor="danger" accessibilityRole="alert">
-          {error}
-        </ThemedText>
-      ) : null}
-
-      <AppButton
-        label="Finish workout"
-        disabled={busy}
-        onPress={() => void runGuarded(() => finishWorkout(db, workout.id))}
-      />
-      {confirmingCancel ? (
-        <Card>
-          <ThemedText type="subtitle">Cancel this workout?</ThemedText>
-          <ThemedText themeColor="textSecondary">
-            It will be kept as a cancelled record.
-          </ThemedText>
-          <AppButton
-            label="Keep training"
-            variant="secondary"
-            disabled={busy}
-            onPress={() => setConfirmingCancel(false)}
-          />
-          <AppButton
-            label={busy ? 'Cancelling…' : 'Cancel workout'}
-            variant="danger"
-            disabled={busy}
-            onPress={() =>
-              void runGuarded(() =>
-                cancelWorkout(db, workout.id).then(() => setConfirmingCancel(false)),
-              )
-            }
-          />
-        </Card>
-      ) : (
-        <AppButton
-          label="Cancel workout"
-          variant="danger"
-          onPress={() => setConfirmingCancel(true)}
-        />
-      )}
+    <Screen
+      title={workout.name}
+      description={`Workout in progress · ${completedSets}/${totalSets} sets`}>
+      <WorkoutSession workout={workout} onChanged={loadWorkout} />
     </Screen>
   );
 }

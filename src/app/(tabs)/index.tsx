@@ -118,13 +118,22 @@ export default function HomeScreen() {
         </Card>
       ) : (
         recent.map((workout) => (
-          <Card key={workout.id}>
-            <ThemedText style={styles.rowName}>{workout.name}</ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              {formatDate(workout.completedAt)} · {workout.completedSets}/{workout.totalSets}{' '}
-              sets
-            </ThemedText>
-          </Card>
+          <Pressable
+            key={workout.id}
+            accessibilityRole="button"
+            accessibilityLabel={`${workout.name}, ${formatDate(workout.completedAt)}, ${workout.completedSets} of ${workout.totalSets} sets`}
+            onPress={() =>
+              router.push({ pathname: '/workout/[id]', params: { id: workout.id } })
+            }
+            style={({ pressed }) => pressed && styles.pressed}>
+            <Card>
+              <ThemedText style={styles.rowName}>{workout.name}</ThemedText>
+              <ThemedText type="small" themeColor="textSecondary">
+                {formatDate(workout.completedAt)} · {workout.completedSets}/{workout.totalSets}{' '}
+                sets
+              </ThemedText>
+            </Card>
+          </Pressable>
         ))
       )}
     </Screen>

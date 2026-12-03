@@ -1,0 +1,367 @@
+import { useSQLiteContext } from 'expo-sqlite';
+import { useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+
+import { ThemedText } from '@/components/themed-text';
+import { AppButton } from '@/components/ui/button';
+import { Card } from '@/components/ui/card';
+import { AppTextInput } from '@/components/ui/text-input';
+import { Colors, Spacing } from '@/constants/theme';
+import { listActiveExercises, type Exercise } from '@/database/exercise-repository';
+import {
+  addWorkoutExercise,
+  addWorkoutSet,
+  cancelWorkout,
+  completeSet,
+  finishWorkout,
+  removeWorkoutExercise,
+  removeWorkoutSet,
+  saveSetValues,
+  uncompleteSet,
+  type Workout,
+  type WorkoutSet,
+} from '@/database/workout-repository';
+
+type WorkoutSessionProps = {
+  workout: Workout;
+  onChanged: () => Promise<void>;
+};
+
+type Draft = {
+  weight: string;
+  reps: string;
+};
+
+export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
+  const db = useSQLiteContext();
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [library, setLibrary] = useState<Exercise[] | null>(null);
+  const [query, setQuery] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [confirmingCancel, setConfirmingCancel] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [busyRef] = useState(() => ({ current: false }));
+
+  function draftFor(set: WorkoutSet): Draft {
+    return (
+      drafts[set.id] ?? {
+        weight: set.weightKg?.toString() ?? '',
+        reps: set.reps?.toString() ?? '',
+      }
+    );
+  }
+
+  function setDraft(setId: string, patch: Partial<Draft>) {
+    setDrafts((prev) => {
+      const existing = prev[setId] ?? { weight: '', reps: '' };
+      return { ...prev, [setId]: { ...existing, ...patch } };
+    });
+  }
+
+  async function refresh() {
+    await onChanged();
+  }
+
+  async function runGuarded(operation: () => Promise<void>) {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await operation();
+      await refresh();
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not update the workout.');
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  function parseDraft(value: string): number | null | undefined {
+    if (value.trim() === '') return null;
+    const parsed = Number(value);
+    return Number.isNaN(parsed) ? undefined : parsed;
+  }
+
+  async function handleEndEditing(set: WorkoutSet) {
+    const draft = draftFor(set);
+    const weight = parseDraft(draft.weight);
+    const reps = parseDraft(draft.reps);
+    if (weight === undefined || reps === undefined) {
+      setError('Enter valid numbers for weight and reps.');
+      return;
+    }
+    if (
+      (weight != null && (!Number.isFinite(weight) || weight < 0)) ||
+      (reps != null && (!Number.isInteger(reps) || reps < 1))
+    ) {
+      setError('Enter valid numbers for weight and reps.');
+      return;
+    }
+    await runGuarded(() => saveSetValues(db, set.id, { weightKg: weight, reps }));
+  }
+
+  async function handleTick(set: WorkoutSet) {
+    if (set.isCompleted) {
+      await runGuarded(() => uncompleteSet(db, set.id));
+      return;
+    }
+    const draft = draftFor(set);
+    const weight = parseDraft(draft.weight);
+    const reps = parseDraft(draft.reps);
+    if (weight == null || reps == null) {
+      setError('Enter weight and reps to complete a set.');
+      return;
+    }
+    await runGuarded(() => completeSet(db, set.id, { weightKg: weight, reps }));
+  }
+
+  async function ensureLibrary() {
+    if (library !== null) return;
+    try {
+      setLibrary(await listActiveExercises(db));
+    } catch {
+      setLibrary([]);
+    }
+  }
+
+  const needle = query.trim().toLowerCase();
+  const results =
+    needle.length === 0
+      ? []
+      : (library ?? [])
+          .filter((exercise) => exercise.name.toLowerCase().includes(needle))
+          .slice(0, 8);
+
+  return (
+    <View style={styles.session}>
+      {workout.exercises.map((entry) => (
+        <Card key={entry.id}>
+          <View style={styles.entryHeader}>
+            <ThemedText style={styles.entryName}>
+              {entry.exerciseName ?? 'Unavailable exercise'}
+            </ThemedText>
+            {entry.exerciseArchived ? (
+              <ThemedText type="small" themeColor="accent">
+                Archived
+              </ThemedText>
+            ) : null}
+          </View>
+          {entry.restSeconds != null ? (
+            <ThemedText type="small" themeColor="textSecondary">
+              Rest {entry.restSeconds}s
+            </ThemedText>
+          ) : null}
+          {entry.notes ? <ThemedText themeColor="textSecondary">{entry.notes}</ThemedText> : null}
+
+          {entry.sets.map((set, index) => {
+            const draft = draftFor(set);
+            return (
+              <View key={set.id} style={styles.setRow}>
+                <Pressable
+                  accessibilityRole="checkbox"
+                  accessibilityState={{ checked: set.isCompleted }}
+                  aria-checked={set.isCompleted}
+                  accessibilityLabel={`Mark set ${index + 1} ${set.isCompleted ? 'not done' : 'done'}`}
+                  disabled={busy}
+                  onPress={() => void handleTick(set)}
+                  style={({ pressed }) => [
+                    styles.tick,
+                    set.isCompleted && styles.tickDone,
+                    pressed && styles.pressed,
+                  ]}>
+                  {set.isCompleted ? <ThemedText type="smallBold">✓</ThemedText> : null}
+                </Pressable>
+                <View style={styles.setFields}>
+                  <View style={styles.numberField}>
+                    <AppTextInput
+                      label={`Set ${index + 1} weight (kg)`}
+                      placeholder="0"
+                      value={draft.weight}
+                      onChangeText={(value) => setDraft(set.id, { weight: value })}
+                      onEndEditing={() => void handleEndEditing(set)}
+                      keyboardType="numeric"
+                      editable={!busy}
+                    />
+                  </View>
+                  <View style={styles.numberField}>
+                    <AppTextInput
+                      label="Reps"
+                      placeholder="0"
+                      value={draft.reps}
+                      onChangeText={(value) => setDraft(set.id, { reps: value })}
+                      onEndEditing={() => void handleEndEditing(set)}
+                      keyboardType="numeric"
+                      editable={!busy}
+                    />
+                  </View>
+                </View>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove set ${index + 1}`}
+                  disabled={busy}
+                  onPress={() =>
+                    void runGuarded(() => removeWorkoutSet(db, set.id))
+                  }
+                  style={({ pressed }) => [styles.miniButton, pressed && styles.pressed]}>
+                  <ThemedText type="smallBold" themeColor="textSecondary">
+                    ✕
+                  </ThemedText>
+                </Pressable>
+              </View>
+            );
+          })}
+
+          <View style={styles.entryActions}>
+            <AppButton
+              label="Add set"
+              variant="secondary"
+              disabled={busy}
+              onPress={() => void runGuarded(() => addWorkoutSet(db, entry.id))}
+            />
+            <AppButton
+              label="Remove exercise"
+              variant="secondary"
+              disabled={busy}
+              onPress={() => void runGuarded(() => removeWorkoutExercise(db, entry.id))}
+            />
+          </View>
+        </Card>
+      ))}
+
+      <ThemedText type="small" themeColor="textSecondary">
+        Add exercises
+      </ThemedText>
+      <AppTextInput
+        accessibilityLabel="Search exercises to add"
+        placeholder="Search exercises"
+        value={query}
+        onChangeText={(value) => {
+          setQuery(value);
+          void ensureLibrary();
+        }}
+        autoCapitalize="none"
+        autoCorrect={false}
+        returnKeyType="search"
+      />
+      {results.map((exercise) => (
+        <Pressable
+          key={exercise.id}
+          accessibilityRole="button"
+          accessibilityLabel={`Add ${exercise.name}`}
+          onPress={() =>
+            void runGuarded(() =>
+              addWorkoutExercise(db, workout.id, exercise.id).then(() => setQuery('')),
+            )
+          }
+          style={({ pressed }) => pressed && styles.pressed}>
+          <Card>
+            <ThemedText>{exercise.name}</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              {exercise.muscleGroup} · {exercise.equipment}
+            </ThemedText>
+          </Card>
+        </Pressable>
+      ))}
+
+      {error ? (
+        <ThemedText themeColor="danger" accessibilityRole="alert">
+          {error}
+        </ThemedText>
+      ) : null}
+
+      <AppButton
+        label={busy ? 'Finishing…' : 'Finish workout'}
+        disabled={busy}
+        onPress={() => void runGuarded(() => finishWorkout(db, workout.id))}
+      />
+      {confirmingCancel ? (
+        <Card>
+          <ThemedText type="subtitle">Cancel this workout?</ThemedText>
+          <ThemedText themeColor="textSecondary">
+            It will be kept as a cancelled record.
+          </ThemedText>
+          <AppButton
+            label="Keep training"
+            variant="secondary"
+            disabled={busy}
+            onPress={() => setConfirmingCancel(false)}
+          />
+          <AppButton
+            label={busy ? 'Cancelling…' : 'Cancel workout'}
+            variant="danger"
+            disabled={busy}
+            onPress={() =>
+              void runGuarded(() =>
+                cancelWorkout(db, workout.id).then(() => setConfirmingCancel(false)),
+              )
+            }
+          />
+        </Card>
+      ) : (
+        <AppButton
+          label="Cancel workout"
+          variant="danger"
+          onPress={() => setConfirmingCancel(true)}
+        />
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  session: {
+    gap: Spacing.three,
+  },
+  entryHeader: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  entryName: {
+    fontWeight: 600,
+  },
+  setRow: {
+    alignItems: 'flex-end',
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
+  setFields: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
+  numberField: {
+    flex: 1,
+  },
+  tick: {
+    alignItems: 'center',
+    borderColor: Colors.dark.border,
+    borderRadius: Spacing.two,
+    borderWidth: 1,
+    height: 48,
+    justifyContent: 'center',
+    marginBottom: 2,
+    width: 48,
+  },
+  tickDone: {
+    backgroundColor: Colors.dark.accent,
+    borderColor: Colors.dark.accent,
+  },
+  miniButton: {
+    alignItems: 'center',
+    height: 48,
+    justifyContent: 'center',
+    marginBottom: 2,
+    width: 44,
+  },
+  entryActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+  },
+  pressed: {
+    opacity: 0.82,
+  },
+});
