@@ -13,6 +13,12 @@ import {
   updateCustomExercise,
   type CustomExerciseInput,
 } from '../src/database/exercise-repository.ts';
+import {
+  createRoutine,
+  getRoutineById,
+  listRoutines,
+  type RoutineInput,
+} from '../src/database/routine-repository.ts';
 import { seedExercises } from '../src/database/seed-exercises.ts';
 
 const NOW = '2026-01-01T00:00:00.000Z';
@@ -535,4 +541,141 @@ test('duplicate insert reports the friendly error when the pre-check races', asy
     createCustomExercise(racingDb, customInput('Bench Press')),
     /An exercise with this name already exists/,
   );
+});
+
+function routineInput(name = 'Test Routine', exerciseIds: string[]): RoutineInput {
+  return {
+    name,
+    description: null,
+    entries: exerciseIds.map((exerciseId) => ({ exerciseId, targetSets: 3 })),
+  };
+}
+
+test('routine creation returns ordered entries and list summaries', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const first = await createCustomExercise(db, customInput('Routine Press A'));
+  const second = await createCustomExercise(db, customInput('Routine Press B'));
+
+  const created = await createRoutine(db, {
+    name: '  Push Day  ',
+    description: '  Chest focus  ',
+    entries: [
+      { exerciseId: first.id, targetSets: 4 },
+      {
+        exerciseId: second.id,
+        targetSets: 3,
+        targetRepsMin: 8,
+        targetRepsMax: 12,
+        targetWeightKg: 80,
+        restSeconds: 180,
+        notes: '  Pause at chest  ',
+      },
+    ],
+  });
+
+  assert.equal(created.name, 'Push Day');
+  assert.equal(created.description, 'Chest focus');
+  assert.equal(created.entries.length, 2);
+  assert.equal(created.entries[0].exerciseId, first.id);
+  assert.equal(created.entries[0].position, 0);
+  assert.equal(created.entries[0].targetSets, 4);
+  assert.equal(created.entries[1].exerciseId, second.id);
+  assert.equal(created.entries[1].position, 1);
+  assert.equal(created.entries[1].targetRepsMin, 8);
+  assert.equal(created.entries[1].targetRepsMax, 12);
+  assert.equal(created.entries[1].targetWeightKg, 80);
+  assert.equal(created.entries[1].restSeconds, 180);
+  assert.equal(created.entries[1].notes, 'Pause at chest');
+  assert.equal(created.entries[1].exerciseArchived, false);
+
+  const summaries = await listRoutines(db);
+  assert.equal(summaries.length, 1);
+  assert.equal(summaries[0].id, created.id);
+  assert.equal(summaries[0].exerciseCount, 2);
+  assert.equal(summaries[0].totalSets, 7);
+});
+
+test('getRoutineById returns null for a missing id', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+
+  assert.equal(await getRoutineById(db, 'missing'), null);
+});
+
+test('duplicate routine names are allowed', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+
+  const first = await createRoutine(db, routineInput('Leg Day', [exercise.id]));
+  const second = await createRoutine(db, routineInput('Leg Day', [exercise.id]));
+
+  assert.notEqual(first.id, second.id);
+  assert.equal((await listRoutines(db)).length, 2);
+});
+
+test('the same exercise may appear twice in one routine', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+
+  const created = await createRoutine(db, routineInput('Warmup Plus', [exercise.id, exercise.id]));
+
+  assert.equal(created.entries.length, 2);
+  assert.equal(created.entries[0].exerciseId, exercise.id);
+  assert.equal(created.entries[1].exerciseId, exercise.id);
+  assert.equal(created.entries[1].position, 1);
+});
+
+test('archived exercise entry loads with marker', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+  const created = await createRoutine(db, routineInput('Keeps Going', [exercise.id]));
+
+  await archiveExercise(db, exercise.id);
+  const found = await getRoutineById(db, created.id);
+
+  assert.equal(found?.entries.length, 1);
+  assert.equal(found?.entries[0].exerciseId, exercise.id);
+  assert.equal(found?.entries[0].exerciseName, 'Custom Test Press');
+  assert.equal(found?.entries[0].exerciseArchived, true);
+});
+
+test('blank routine names reject without inserting a row', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+
+  await assert.rejects(
+    createRoutine(db, routineInput('   ', [exercise.id])),
+    /Routine name is required/,
+  );
+  assert.equal((await listRoutines(db)).length, 0);
+});
+
+test('routines with zero entries are rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+
+  await assert.rejects(
+    createRoutine(db, { name: 'Empty', entries: [] }),
+    /at least one exercise/,
+  );
+  assert.equal((await listRoutines(db)).length, 0);
 });
