@@ -15,8 +15,10 @@ import {
 } from '../src/database/exercise-repository.ts';
 import {
   createRoutine,
+  deleteRoutine,
   getRoutineById,
   listRoutines,
+  updateRoutine,
   type RoutineInput,
 } from '../src/database/routine-repository.ts';
 import { seedExercises } from '../src/database/seed-exercises.ts';
@@ -676,6 +678,142 @@ test('routines with zero entries are rejected', async (t) => {
   await assert.rejects(
     createRoutine(db, { name: 'Empty', entries: [] }),
     /at least one exercise/,
+  );
+  assert.equal((await listRoutines(db)).length, 0);
+});
+
+test('routine update replaces entries and reorders', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const first = await createCustomExercise(db, customInput('Routine Press A'));
+  const second = await createCustomExercise(db, customInput('Routine Press B'));
+  const third = await createCustomExercise(db, customInput('Routine Press C'));
+  const created = await createRoutine(db, routineInput('Reorder Me', [first.id, second.id]));
+  const before = created.updatedAt;
+
+  await updateRoutine(db, created.id, {
+    name: 'Reordered',
+    description: 'new notes',
+    entries: [
+      { exerciseId: second.id, targetSets: 5, targetRepsMin: 5, targetRepsMax: 5 },
+      { exerciseId: first.id, targetSets: 3 },
+      { exerciseId: third.id, targetSets: 4 },
+    ],
+  });
+
+  const found = await getRoutineById(db, created.id);
+  assert.equal(found?.name, 'Reordered');
+  assert.equal(found?.description, 'new notes');
+  assert.equal(found?.entries.length, 3);
+  assert.equal(found?.entries[0].exerciseId, second.id);
+  assert.equal(found?.entries[0].position, 0);
+  assert.equal(found?.entries[0].targetSets, 5);
+  assert.equal(found?.entries[1].exerciseId, first.id);
+  assert.equal(found?.entries[2].exerciseId, third.id);
+  assert.ok((found?.updatedAt ?? '') >= before);
+  assert.equal((await listRoutines(db)).length, 1);
+});
+
+test('updating a missing routine is rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+
+  await assert.rejects(
+    updateRoutine(db, 'missing', routineInput('Ghost', [exercise.id])),
+    /Routine not found/,
+  );
+});
+
+test('updating with zero entries rejects without changing the routine', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+  const created = await createRoutine(db, routineInput('Stays Put', [exercise.id]));
+
+  await assert.rejects(
+    updateRoutine(db, created.id, { name: 'Emptied', entries: [] }),
+    /at least one exercise/,
+  );
+
+  const found = await getRoutineById(db, created.id);
+  assert.equal(found?.name, 'Stays Put');
+  assert.equal(found?.entries.length, 1);
+});
+
+test('routine deletion cascades entries and nulls workout references', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+  const created = await createRoutine(db, routineInput('Doomed', [exercise.id]));
+  sqlite
+    .prepare(
+      `INSERT INTO workouts (id, routine_id, name, started_at, completed_at, status, notes)
+       VALUES ('w_routine', ?, 'Test Workout', ?, NULL, 'active', NULL)`,
+    )
+    .run(created.id, NOW);
+
+  await deleteRoutine(db, created.id);
+
+  assert.equal(await getRoutineById(db, created.id), null);
+  assert.equal((await listRoutines(db)).length, 0);
+  const entries = sqlite
+    .prepare('SELECT COUNT(*) AS count FROM routine_exercises WHERE routine_id = ?')
+    .get(created.id) as { count: number };
+  assert.equal(entries.count, 0);
+  const workout = sqlite
+    .prepare('SELECT routine_id FROM workouts WHERE id = ?')
+    .get('w_routine') as { routine_id: string | null };
+  assert.equal(workout.routine_id, null);
+});
+
+test('deleting a missing routine is rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+
+  await assert.rejects(deleteRoutine(db, 'missing'), /Routine not found/);
+});
+
+test('non-positive target sets are rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+
+  await assert.rejects(
+    createRoutine(db, {
+      name: 'Zero Sets',
+      entries: [{ exerciseId: exercise.id, targetSets: 0 }],
+    }),
+    /at least 1/,
+  );
+  assert.equal((await listRoutines(db)).length, 0);
+});
+
+test('rep minimum above maximum is rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+
+  await assert.rejects(
+    createRoutine(db, {
+      name: 'Bad Range',
+      entries: [{ exerciseId: exercise.id, targetSets: 3, targetRepsMin: 10, targetRepsMax: 8 }],
+    }),
+    /cannot exceed maximum/,
   );
   assert.equal((await listRoutines(db)).length, 0);
 });
