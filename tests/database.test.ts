@@ -21,6 +21,13 @@ import {
   updateRoutine,
   type RoutineInput,
 } from '../src/database/routine-repository.ts';
+import {
+  getActiveWorkout,
+  getWorkoutById,
+  listRecent,
+  startEmptyWorkout,
+  startWorkoutFromRoutine,
+} from '../src/database/workout-repository.ts';
 import { seedExercises } from '../src/database/seed-exercises.ts';
 
 const NOW = '2026-01-01T00:00:00.000Z';
@@ -880,4 +887,127 @@ test('unknown exercises are rejected', async (t) => {
     /Exercise not found/,
   );
   assert.equal((await listRoutines(db)).length, 0);
+});
+
+function workoutRoutineInput(name: string, exerciseId: string): RoutineInput {
+  return {
+    name,
+    description: null,
+    entries: [
+      {
+        exerciseId,
+        targetSets: 3,
+        targetRepsMin: 6,
+        targetRepsMax: 10,
+        targetWeightKg: 80,
+        restSeconds: 180,
+        notes: 'Cues',
+      },
+    ],
+  };
+}
+
+test('no active workout initially', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+
+  assert.equal(await getActiveWorkout(db), null);
+  assert.equal((await listRecent(db)).length, 0);
+});
+
+test('empty start creates an active workout with an auto name', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+
+  const created = await startEmptyWorkout(db);
+
+  assert.equal(created.status, 'active');
+  assert.match(created.name, /^Workout /);
+  assert.equal(created.routineId, null);
+  assert.equal((await getActiveWorkout(db))?.id, created.id);
+});
+
+test('routine start prefills sets from targets', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+  const routine = await createRoutine(db, workoutRoutineInput('Push Day', exercise.id));
+
+  const created = await startWorkoutFromRoutine(db, routine.id);
+
+  assert.equal(created.name, 'Push Day');
+  assert.equal(created.routineId, routine.id);
+  assert.equal(created.status, 'active');
+  assert.equal(created.exercises.length, 1);
+  const entry = created.exercises[0];
+  assert.equal(entry?.exerciseId, exercise.id);
+  assert.equal(entry?.notes, 'Cues');
+  assert.equal(entry?.restSeconds, 180);
+  assert.equal(entry?.sets.length, 3);
+  assert.ok(entry?.sets.every((set) => !set.isCompleted));
+  assert.ok(entry?.sets.every((set) => set.reps === 6));
+  assert.ok(entry?.sets.every((set) => set.weightKg === 80));
+  assert.deepEqual(
+    entry?.sets.map((set) => set.position),
+    [0, 1, 2],
+  );
+});
+
+test('second active start is rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+  const routine = await createRoutine(db, routineInput('Leg Day', [exercise.id]));
+  await startEmptyWorkout(db);
+
+  await assert.rejects(startEmptyWorkout(db), /Finish or discard/);
+  await assert.rejects(startWorkoutFromRoutine(db, routine.id), /Finish or discard/);
+  assert.equal((await listRecent(db)).length, 0);
+  assert.ok((await getActiveWorkout(db))?.name.startsWith('Workout '));
+});
+
+test('missing routine start is rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+
+  await assert.rejects(startWorkoutFromRoutine(db, 'missing'), /Routine not found/);
+  assert.equal(await getActiveWorkout(db), null);
+});
+
+test('bodyweight exercises prefill zero weight', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, {
+    ...customInput('Bodyweight Press'),
+    equipment: 'Bodyweight',
+  });
+  const routine = await createRoutine(db, routineInput('Bodyweight Day', [exercise.id]));
+
+  const created = await startWorkoutFromRoutine(db, routine.id);
+
+  assert.equal(created.exercises[0]?.sets.length, 3);
+  assert.ok(created.exercises[0]?.sets.every((set) => set.weightKg === 0));
+  assert.ok(created.exercises[0]?.sets.every((set) => set.reps === null));
+  assert.ok(created.exercises[0]?.sets.every((set) => !set.isCompleted));
+});
+
+test('getWorkoutById returns null for a missing id', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+
+  assert.equal(await getWorkoutById(db, 'missing'), null);
 });
