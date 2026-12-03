@@ -1,4 +1,4 @@
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'react-native';
@@ -120,19 +120,28 @@ export default function ExercisesScreen() {
         </Card>
       ) : (
         filtered.map((exercise) => (
-          <Card key={exercise.id} style={styles.row}>
-            <View style={styles.rowText}>
-              <ThemedText style={styles.rowName}>{exercise.name}</ThemedText>
-              <ThemedText type="small" themeColor="textSecondary">
-                {exercise.muscleGroup} · {exercise.equipment}
-              </ThemedText>
-            </View>
-            {exercise.isCustom ? (
-              <ThemedText type="small" themeColor="accent">
-                Custom
-              </ThemedText>
-            ) : null}
-          </Card>
+          <Pressable
+            key={exercise.id}
+            accessibilityRole="button"
+            accessibilityLabel={`${exercise.name}, ${exercise.muscleGroup}, ${exercise.equipment}${exercise.isCustom ? ', custom' : ''}`}
+            onPress={() =>
+              router.push({ pathname: '/exercises/[id]', params: { id: exercise.id } })
+            }
+            style={({ pressed }) => pressed && styles.pressed}>
+            <Card style={styles.row}>
+              <View style={styles.rowText}>
+                <ThemedText style={styles.rowName}>{exercise.name}</ThemedText>
+                <ThemedText type="small" themeColor="textSecondary">
+                  {exercise.muscleGroup} · {exercise.equipment}
+                </ThemedText>
+              </View>
+              {exercise.isCustom ? (
+                <ThemedText type="small" themeColor="accent">
+                  Custom
+                </ThemedText>
+              ) : null}
+            </Card>
+          </Pressable>
         ))
       )}
     </Screen>
@@ -212,6 +221,9 @@ const styles = StyleSheet.create({
   },
   filterRow: {
     gap: Spacing.one,
+  },
+  pressed: {
+    opacity: 0.82,
   },
   row: {
     alignItems: 'center',
