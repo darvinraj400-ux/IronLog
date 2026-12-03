@@ -24,7 +24,9 @@ import {
 import {
   addWorkoutExercise,
   addWorkoutSet,
+  cancelWorkout,
   completeSet,
+  finishWorkout,
   getActiveWorkout,
   getWorkoutById,
   listRecent,
@@ -1178,4 +1180,93 @@ test('sets on archived exercises tick normally', async (t) => {
   assert.equal(found?.exercises[0]?.exerciseArchived, true);
   assert.equal(found?.exercises[0]?.exerciseName, 'Custom Test Press');
   assert.equal(found?.exercises[0]?.sets[0]?.isCompleted, true);
+});
+
+test('finish keeps unticked sets and counts them', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+  const routine = await createRoutine(db, workoutRoutineInput('Finish Me', exercise.id));
+  const workout = await startWorkoutFromRoutine(db, routine.id);
+  const sets = workout.exercises[0]?.sets ?? [];
+  await completeSet(db, sets[0]?.id ?? '', { weightKg: 80, reps: 6 });
+  await completeSet(db, sets[1]?.id ?? '', { weightKg: 80, reps: 6 });
+
+  await finishWorkout(db, workout.id);
+
+  const finished = await getWorkoutById(db, workout.id);
+  assert.equal(finished?.status, 'completed');
+  assert.equal(typeof finished?.completedAt, 'string');
+  assert.equal(finished?.exercises[0]?.sets.filter((set) => set.isCompleted).length, 2);
+  assert.equal(finished?.exercises[0]?.sets.length, 3);
+  assert.equal(await getActiveWorkout(db), null);
+  const recent = await listRecent(db);
+  assert.equal(recent.length, 1);
+  assert.equal(recent[0]?.completedSets, 2);
+  assert.equal(recent[0]?.totalSets, 3);
+  assert.equal(recent[0]?.exerciseCount, 1);
+});
+
+test('finishing an empty workout is rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const workout = await startEmptyWorkout(db);
+
+  await assert.rejects(finishWorkout(db, workout.id), /at least one exercise/);
+
+  assert.equal((await getActiveWorkout(db))?.id, workout.id);
+  assert.equal((await listRecent(db)).length, 0);
+});
+
+test('cancel keeps the record out of recent', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const { workout, setId } = await startSingleSetWorkout(db);
+  await completeSet(db, setId, { weightKg: 60, reps: 8 });
+
+  await cancelWorkout(db, workout.id);
+
+  assert.equal(await getActiveWorkout(db), null);
+  assert.equal((await listRecent(db)).length, 0);
+  const cancelled = await getWorkoutById(db, workout.id);
+  assert.equal(cancelled?.status, 'cancelled');
+  assert.equal(cancelled?.completedAt, null);
+  assert.equal(cancelled?.exercises[0]?.sets[0]?.isCompleted, true);
+});
+
+test('finishing a non-active workout is rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const { workout } = await startSingleSetWorkout(db);
+
+  await finishWorkout(db, workout.id);
+  await assert.rejects(finishWorkout(db, workout.id), /not active/);
+  await assert.rejects(cancelWorkout(db, workout.id), /not active/);
+});
+
+test('rest display follows the live routine', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+  const routine = await createRoutine(db, workoutRoutineInput('Vanishing Program', exercise.id));
+  const workout = await startWorkoutFromRoutine(db, routine.id);
+  assert.equal(workout.exercises[0]?.restSeconds, 180);
+
+  await deleteRoutine(db, routine.id);
+
+  const found = await getActiveWorkout(db);
+  assert.equal(found?.routineId, null);
+  assert.equal(found?.exercises.length, 1);
+  assert.equal(found?.exercises[0]?.restSeconds, null);
+  assert.equal(found?.exercises[0]?.sets.length, 3);
 });

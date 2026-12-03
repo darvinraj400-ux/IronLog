@@ -507,6 +507,46 @@ export async function removeWorkoutSet(db: SQLiteDatabase, setId: string): Promi
   });
 }
 
+export async function finishWorkout(db: SQLiteDatabase, id: string): Promise<void> {
+  const workout = await db.getFirstAsync<{ id: string }>(
+    "SELECT id FROM workouts WHERE id = ? AND status = 'active'",
+    [id],
+  );
+  if (!workout) {
+    const exists = await db.getFirstAsync<{ id: string }>(
+      'SELECT id FROM workouts WHERE id = ?',
+      [id],
+    );
+    throw new Error(exists ? 'Workout is not active.' : 'Workout not found.');
+  }
+  const exercises = await db.getFirstAsync<{ count: number }>(
+    'SELECT COUNT(*) AS count FROM workout_exercises WHERE workout_id = ?',
+    [id],
+  );
+  if (!exercises || exercises.count === 0) {
+    throw new Error('Add at least one exercise to finish.');
+  }
+  await db.runAsync(
+    'UPDATE workouts SET status = ?, completed_at = ? WHERE id = ?',
+    ['completed', new Date().toISOString(), id],
+  );
+}
+
+export async function cancelWorkout(db: SQLiteDatabase, id: string): Promise<void> {
+  const workout = await db.getFirstAsync<{ id: string }>(
+    "SELECT id FROM workouts WHERE id = ? AND status = 'active'",
+    [id],
+  );
+  if (!workout) {
+    const exists = await db.getFirstAsync<{ id: string }>(
+      'SELECT id FROM workouts WHERE id = ?',
+      [id],
+    );
+    throw new Error(exists ? 'Workout is not active.' : 'Workout not found.');
+  }
+  await db.runAsync("UPDATE workouts SET status = 'cancelled' WHERE id = ?", [id]);
+}
+
 export async function removeWorkoutExercise(db: SQLiteDatabase, workoutExerciseId: string): Promise<void> {
   const context = await exerciseContext(db, workoutExerciseId);
   const completed = await db.getFirstAsync<{ id: string }>(
