@@ -22,11 +22,18 @@ import {
   type RoutineInput,
 } from '../src/database/routine-repository.ts';
 import {
+  addWorkoutExercise,
+  addWorkoutSet,
+  completeSet,
   getActiveWorkout,
   getWorkoutById,
   listRecent,
+  removeWorkoutExercise,
+  removeWorkoutSet,
+  saveSetValues,
   startEmptyWorkout,
   startWorkoutFromRoutine,
+  uncompleteSet,
 } from '../src/database/workout-repository.ts';
 import { seedExercises } from '../src/database/seed-exercises.ts';
 
@@ -1010,4 +1017,165 @@ test('getWorkoutById returns null for a missing id', async (t) => {
   await seedExercises(db);
 
   assert.equal(await getWorkoutById(db, 'missing'), null);
+});
+
+async function startSingleSetWorkout(db: SQLiteDatabase) {
+  const exercise = await createCustomExercise(db, customInput());
+  const routine = await createRoutine(db, {
+    name: 'Single',
+    description: null,
+    entries: [{ exerciseId: exercise.id, targetSets: 1 }],
+  });
+  const workout = await startWorkoutFromRoutine(db, routine.id);
+  const setId = workout.exercises[0]?.sets[0]?.id ?? '';
+  const exerciseId = workout.exercises[0]?.id ?? '';
+  return { workout, setId, workoutExerciseId: exerciseId };
+}
+
+test('draft values save without completing', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const { setId } = await startSingleSetWorkout(db);
+
+  await saveSetValues(db, setId, { weightKg: 60, reps: 8 });
+
+  const found = await getActiveWorkout(db);
+  assert.equal(found?.exercises[0]?.sets[0]?.weightKg, 60);
+  assert.equal(found?.exercises[0]?.sets[0]?.reps, 8);
+  assert.equal(found?.exercises[0]?.sets[0]?.isCompleted, false);
+});
+
+test('invalid draft values are rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const { setId } = await startSingleSetWorkout(db);
+
+  await assert.rejects(saveSetValues(db, setId, { weightKg: -1, reps: 8 }), /valid numbers/);
+  await assert.rejects(saveSetValues(db, setId, { weightKg: 60, reps: 0 }), /valid numbers/);
+
+  const found = await getActiveWorkout(db);
+  assert.equal(found?.exercises[0]?.sets[0]?.weightKg, null);
+});
+
+test('completing a set requires weight and reps', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const { setId } = await startSingleSetWorkout(db);
+
+  await assert.rejects(completeSet(db, setId, { weightKg: null, reps: null }), /Enter weight and reps/);
+  await assert.rejects(completeSet(db, setId, { weightKg: 60, reps: null }), /Enter weight and reps/);
+
+  const found = await getActiveWorkout(db);
+  assert.equal(found?.exercises[0]?.sets[0]?.isCompleted, false);
+});
+
+test('complete and uncomplete roundtrip keeps values', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const { setId } = await startSingleSetWorkout(db);
+
+  await completeSet(db, setId, { weightKg: 60, reps: 8 });
+  assert.equal((await getActiveWorkout(db))?.exercises[0]?.sets[0]?.isCompleted, true);
+
+  await uncompleteSet(db, setId);
+  const found = await getActiveWorkout(db);
+  assert.equal(found?.exercises[0]?.sets[0]?.isCompleted, false);
+  assert.equal(found?.exercises[0]?.sets[0]?.weightKg, 60);
+  assert.equal(found?.exercises[0]?.sets[0]?.reps, 8);
+});
+
+test('added exercise starts with one blank set', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const first = await createCustomExercise(db, customInput('First Press'));
+  const second = await createCustomExercise(db, customInput('Second Press'));
+  const routine = await createRoutine(db, routineInput('Add To Me', [first.id]));
+  const workout = await startWorkoutFromRoutine(db, routine.id);
+
+  await addWorkoutExercise(db, workout.id, second.id);
+
+  const found = await getActiveWorkout(db);
+  assert.equal(found?.exercises.length, 2);
+  assert.equal(found?.exercises[1]?.exerciseId, second.id);
+  assert.equal(found?.exercises[1]?.position, 1);
+  assert.equal(found?.exercises[1]?.sets.length, 1);
+  assert.equal(found?.exercises[1]?.sets[0]?.weightKg, null);
+  assert.equal(found?.exercises[1]?.sets[0]?.isCompleted, false);
+});
+
+test('added set copies previous values', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const { workoutExerciseId, setId } = await startSingleSetWorkout(db);
+  await completeSet(db, setId, { weightKg: 60, reps: 8 });
+
+  await addWorkoutSet(db, workoutExerciseId);
+
+  const found = await getActiveWorkout(db);
+  assert.equal(found?.exercises[0]?.sets.length, 2);
+  assert.equal(found?.exercises[0]?.sets[1]?.weightKg, 60);
+  assert.equal(found?.exercises[0]?.sets[1]?.reps, 8);
+  assert.equal(found?.exercises[0]?.sets[1]?.isCompleted, false);
+});
+
+test('removing completed work is rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const { workoutExerciseId, setId } = await startSingleSetWorkout(db);
+  await completeSet(db, setId, { weightKg: 60, reps: 8 });
+
+  await assert.rejects(removeWorkoutSet(db, setId), /unticked/);
+  await assert.rejects(removeWorkoutExercise(db, workoutExerciseId), /unticked/);
+
+  assert.equal((await getActiveWorkout(db))?.exercises[0]?.sets.length, 1);
+});
+
+test('mutating a finished workout is rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const { workout, setId, workoutExerciseId } = await startSingleSetWorkout(db);
+  const finishedAt = new Date(Date.now() + 3600000).toISOString();
+  sqlite
+    .prepare("UPDATE workouts SET status = 'completed', completed_at = ? WHERE id = ?")
+    .run(finishedAt, workout.id);
+
+  await assert.rejects(saveSetValues(db, setId, { weightKg: 60, reps: 8 }), /not active/);
+  await assert.rejects(addWorkoutSet(db, workoutExerciseId), /not active/);
+  await assert.rejects(uncompleteSet(db, setId), /not active/);
+  await assert.rejects(removeWorkoutSet(db, setId), /not active/);
+});
+
+test('sets on archived exercises tick normally', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+  const routine = await createRoutine(db, routineInput('Archive Midway', [exercise.id]));
+  const workout = await startWorkoutFromRoutine(db, routine.id);
+  await archiveExercise(db, exercise.id);
+
+  const setId = workout.exercises[0]?.sets[0]?.id ?? '';
+  await completeSet(db, setId, { weightKg: 60, reps: 8 });
+
+  const found = await getActiveWorkout(db);
+  assert.equal(found?.exercises[0]?.exerciseArchived, true);
+  assert.equal(found?.exercises[0]?.exerciseName, 'Custom Test Press');
+  assert.equal(found?.exercises[0]?.sets[0]?.isCompleted, true);
 });

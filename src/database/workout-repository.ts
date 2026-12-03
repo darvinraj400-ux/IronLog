@@ -204,8 +204,7 @@ export async function getWorkoutById(db: SQLiteDatabase, id: string): Promise<Wo
   return loadWorkout(db, id);
 }
 
-export async function listRecent(db: SQLiteDatabase, limit = 5): Promise<WorkoutSummary[]> {
-  const rows = await db.getAllAsync<WorkoutSummaryRow>(
+export async function listRecent(db: SQLiteDatabase, limit = 5): Promise<WorkoutSummary[]> {  const rows = await db.getAllAsync<WorkoutSummaryRow>(
     `SELECT w.id, w.name, w.status, w.started_at, w.completed_at, w.routine_id, w.notes,
        (SELECT COUNT(*) FROM workout_exercises we WHERE we.workout_id = w.id) AS exercise_count,
        (SELECT COUNT(*) FROM workout_sets s JOIN workout_exercises we ON we.id = s.workout_exercise_id
@@ -310,4 +309,216 @@ export async function startWorkoutFromRoutine(
     throw new Error('Could not start the workout.');
   }
   return workout;
+}
+
+export type SetValues = {
+  weightKg: number | null;
+  reps: number | null;
+};
+
+type SetContext = {
+  setId: string;
+  exerciseId: string;
+  workoutId: string;
+  isCompleted: boolean;
+};
+
+async function setContext(db: SQLiteDatabase, setId: string): Promise<SetContext> {
+  const row = await db.getFirstAsync<{
+    set_id: string;
+    exercise_id: string;
+    workout_id: string;
+    is_completed: number;
+    status: string;
+  }>(
+    `SELECT s.id AS set_id, we.id AS exercise_id, w.id AS workout_id,
+       s.is_completed, w.status
+     FROM workout_sets s
+     JOIN workout_exercises we ON we.id = s.workout_exercise_id
+     JOIN workouts w ON w.id = we.workout_id
+     WHERE s.id = ?`,
+    [setId],
+  );
+  if (!row) {
+    throw new Error('Workout set not found.');
+  }
+  if (row.status !== 'active') {
+    throw new Error('Workout is not active.');
+  }
+  return {
+    setId: row.set_id,
+    exerciseId: row.exercise_id,
+    workoutId: row.workout_id,
+    isCompleted: row.is_completed === 1,
+  };
+}
+
+async function exerciseContext(
+  db: SQLiteDatabase,
+  workoutExerciseId: string,
+): Promise<{ exerciseId: string; workoutId: string }> {
+  const row = await db.getFirstAsync<{ exercise_id: string; workout_id: string; status: string }>(
+    `SELECT we.id AS exercise_id, w.id AS workout_id, w.status
+     FROM workout_exercises we
+     JOIN workouts w ON w.id = we.workout_id
+     WHERE we.id = ?`,
+    [workoutExerciseId],
+  );
+  if (!row) {
+    throw new Error('Workout exercise not found.');
+  }
+  if (row.status !== 'active') {
+    throw new Error('Workout is not active.');
+  }
+  return { exerciseId: row.exercise_id, workoutId: row.workout_id };
+}
+
+function validateDraftValues(weightKg: number | null, reps: number | null): void {
+  if (weightKg != null && (!Number.isFinite(weightKg) || weightKg < 0)) {
+    throw new Error('Enter valid numbers for weight and reps.');
+  }
+  if (reps != null && (!Number.isInteger(reps) || reps < 1)) {
+    throw new Error('Enter valid numbers for weight and reps.');
+  }
+}
+
+export async function saveSetValues(db: SQLiteDatabase, setId: string, values: SetValues): Promise<void> {
+  validateDraftValues(values.weightKg, values.reps);
+  const context = await setContext(db, setId);
+  await db.runAsync('UPDATE workout_sets SET weight_kg = ?, reps = ? WHERE id = ?', [
+    values.weightKg,
+    values.reps,
+    context.setId,
+  ]);
+}
+
+export async function completeSet(db: SQLiteDatabase, setId: string, values: SetValues): Promise<void> {
+  if (values.weightKg == null || values.reps == null) {
+    throw new Error('Enter weight and reps to complete a set.');
+  }
+  validateDraftValues(values.weightKg, values.reps);
+  const context = await setContext(db, setId);
+  await db.runAsync(
+    'UPDATE workout_sets SET weight_kg = ?, reps = ?, is_completed = 1 WHERE id = ?',
+    [values.weightKg, values.reps, context.setId],
+  );
+}
+
+export async function uncompleteSet(db: SQLiteDatabase, setId: string): Promise<void> {
+  const context = await setContext(db, setId);
+  await db.runAsync('UPDATE workout_sets SET is_completed = 0 WHERE id = ?', [context.setId]);
+}
+
+export async function addWorkoutExercise(
+  db: SQLiteDatabase,
+  workoutId: string,
+  exerciseId: string,
+): Promise<void> {
+  const workout = await db.getFirstAsync<{ id: string; status: string }>(
+    'SELECT id, status FROM workouts WHERE id = ?',
+    [workoutId],
+  );
+  if (!workout) {
+    throw new Error('Workout not found.');
+  }
+  if (workout.status !== 'active') {
+    throw new Error('Workout is not active.');
+  }
+  const exercise = await db.getFirstAsync<{ id: string; equipment: string }>(
+    'SELECT id, equipment FROM exercises WHERE id = ?',
+    [exerciseId],
+  );
+  if (!exercise) {
+    throw new Error('Exercise not found.');
+  }
+  const now = new Date().toISOString();
+  await db.withTransactionAsync(async () => {
+    const position = await db.getFirstAsync<{ position: number }>(
+      'SELECT COALESCE(MAX(position), -1) + 1 AS position FROM workout_exercises WHERE workout_id = ?',
+      [workoutId],
+    );
+    const created = await db.getFirstAsync<{ id: string }>(
+      `INSERT INTO workout_exercises (id, workout_id, exercise_id, position, notes)
+       VALUES (lower(hex(randomblob(16))), ?, ?, ?, NULL)
+       RETURNING id`,
+      [workoutId, exerciseId, position?.position ?? 0],
+    );
+    if (!created) {
+      throw new Error('Could not add the exercise.');
+    }
+    await db.runAsync(
+      `INSERT INTO workout_sets (id, workout_exercise_id, position, weight_kg, reps, set_type, is_completed, created_at)
+       VALUES (lower(hex(randomblob(16))), ?, 0, ?, NULL, 'working', 0, ?)`,
+      [created.id, exercise.equipment === 'Bodyweight' ? 0 : null, now],
+    );
+  });
+}
+
+export async function addWorkoutSet(db: SQLiteDatabase, workoutExerciseId: string): Promise<void> {
+  const context = await exerciseContext(db, workoutExerciseId);
+  const now = new Date().toISOString();
+  await db.withTransactionAsync(async () => {
+    const position = await db.getFirstAsync<{ position: number }>(
+      'SELECT COALESCE(MAX(position), -1) + 1 AS position FROM workout_sets WHERE workout_exercise_id = ?',
+      [context.exerciseId],
+    );
+    const last = await db.getFirstAsync<{ weight_kg: number | null; reps: number | null }>(
+      `SELECT weight_kg, reps FROM workout_sets
+       WHERE workout_exercise_id = ?
+       ORDER BY position DESC LIMIT 1`,
+      [context.exerciseId],
+    );
+    await db.runAsync(
+      `INSERT INTO workout_sets (id, workout_exercise_id, position, weight_kg, reps, set_type, is_completed, created_at)
+       VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, 'working', 0, ?)`,
+      [context.exerciseId, position?.position ?? 0, last?.weight_kg ?? null, last?.reps ?? null, now],
+    );
+  });
+}
+
+async function renumberSets(db: SQLiteDatabase, workoutExerciseId: string): Promise<void> {
+  const rows = await db.getAllAsync<{ id: string }>(
+    'SELECT id FROM workout_sets WHERE workout_exercise_id = ? ORDER BY position',
+    [workoutExerciseId],
+  );
+  for (const [position, row] of rows.entries()) {
+    await db.runAsync('UPDATE workout_sets SET position = ? WHERE id = ?', [position, row.id]);
+  }
+}
+
+async function renumberExercises(db: SQLiteDatabase, workoutId: string): Promise<void> {
+  const rows = await db.getAllAsync<{ id: string }>(
+    'SELECT id FROM workout_exercises WHERE workout_id = ? ORDER BY position',
+    [workoutId],
+  );
+  for (const [position, row] of rows.entries()) {
+    await db.runAsync('UPDATE workout_exercises SET position = ? WHERE id = ?', [position, row.id]);
+  }
+}
+
+export async function removeWorkoutSet(db: SQLiteDatabase, setId: string): Promise<void> {
+  const context = await setContext(db, setId);
+  if (context.isCompleted) {
+    throw new Error('Only unticked work can be removed.');
+  }
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('DELETE FROM workout_sets WHERE id = ?', [context.setId]);
+    await renumberSets(db, context.exerciseId);
+  });
+}
+
+export async function removeWorkoutExercise(db: SQLiteDatabase, workoutExerciseId: string): Promise<void> {
+  const context = await exerciseContext(db, workoutExerciseId);
+  const completed = await db.getFirstAsync<{ id: string }>(
+    'SELECT id FROM workout_sets WHERE workout_exercise_id = ? AND is_completed = 1 LIMIT 1',
+    [context.exerciseId],
+  );
+  if (completed) {
+    throw new Error('Only unticked work can be removed.');
+  }
+  await db.withTransactionAsync(async () => {
+    await db.runAsync('DELETE FROM workout_sets WHERE workout_exercise_id = ?', [context.exerciseId]);
+    await db.runAsync('DELETE FROM workout_exercises WHERE id = ?', [context.exerciseId]);
+    await renumberExercises(db, context.workoutId);
+  });
 }
