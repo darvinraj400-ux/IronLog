@@ -16,8 +16,7 @@ export default function SettingsScreen() {
 
         <ThemedText type="smallBold">Workout data</ThemedText>
         <ThemedText themeColor="textSecondary">
-          Local-only SQLite storage is planned for the next milestone. No workout data is stored by
-          this foundation preview.
+          SQLite storage is active on this device. Your training data stays local and works offline.
         </ThemedText>
       </Card>
     </Screen>
