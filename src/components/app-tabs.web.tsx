@@ -45,7 +45,12 @@ type TabButtonProps = Omit<TabTriggerSlotProps, 'ref'> & { ref?: Ref<PressableIn
 
 export function TabButton({ children, isFocused, ...props }: TabButtonProps) {
   return (
-    <Pressable {...props} style={({ pressed }) => pressed && styles.pressed}>
+    <Pressable
+      {...props}
+      accessibilityState={{ selected: isFocused }}
+      aria-selected={isFocused}
+      role="tab"
+      style={({ pressed }) => pressed && styles.pressed}>
       <ThemedView
         type={isFocused ? 'backgroundSelected' : 'backgroundElement'}
         style={styles.tabButtonView}>
@@ -60,7 +65,7 @@ export function TabButton({ children, isFocused, ...props }: TabButtonProps) {
 export function CustomTabList(props: TabListProps) {
   return (
     <View {...props} style={styles.tabListContainer}>
-      <ThemedView type="backgroundElement" style={styles.innerContainer}>
+      <ThemedView role="tablist" type="backgroundElement" style={styles.innerContainer}>
         {props.children}
       </ThemedView>
     </View>
