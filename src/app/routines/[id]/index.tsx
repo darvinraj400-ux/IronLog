@@ -135,6 +135,12 @@ export default function RoutineDetailScreen() {
         </ThemedText>
       ) : null}
 
+      <AppButton
+        label="Edit routine"
+        onPress={() =>
+          router.push({ pathname: '/routines/[id]/edit', params: { id: routine.id } })
+        }
+      />
       {confirmingDelete ? (
         <Card>
           <ThemedText type="subtitle">Delete this routine?</ThemedText>

@@ -45,6 +45,7 @@ export default function HomeScreen() {
       <AppButton label="Start Workout" onPress={() => router.push('/workout')} />
 
       <ThemedText type="subtitle">Routines</ThemedText>
+      <AppButton label="New routine" onPress={() => router.push('/routines/new')} />
       {routines === null ? (
         error ? (
           <Card>
