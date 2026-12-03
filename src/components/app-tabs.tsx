@@ -41,7 +41,6 @@ export default function AppTabs() {
       </NativeTabs.Trigger>
 
       <NativeTabs.Trigger name="explore" hidden />
-      <NativeTabs.Trigger name="routines" hidden />
     </NativeTabs>
   );
 }

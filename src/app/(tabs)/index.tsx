@@ -1,7 +1,7 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { AppButton } from '@/components/ui/button';
@@ -68,13 +68,22 @@ export default function HomeScreen() {
         </Card>
       ) : (
         routines.map((routine) => (
-          <Card key={routine.id}>
-            <ThemedText style={styles.rowName}>{routine.name}</ThemedText>
-            <ThemedText type="small" themeColor="textSecondary">
-              {countText(routine.exerciseCount, 'exercise')} ·{' '}
-              {countText(routine.totalSets, 'set')}
-            </ThemedText>
-          </Card>
+          <Pressable
+            key={routine.id}
+            accessibilityRole="button"
+            accessibilityLabel={`${routine.name}, ${countText(routine.exerciseCount, 'exercise')}, ${countText(routine.totalSets, 'set')}`}
+            onPress={() =>
+              router.push({ pathname: '/routines/[id]', params: { id: routine.id } })
+            }
+            style={({ pressed }) => pressed && styles.pressed}>
+            <Card>
+              <ThemedText style={styles.rowName}>{routine.name}</ThemedText>
+              <ThemedText type="small" themeColor="textSecondary">
+                {countText(routine.exerciseCount, 'exercise')} ·{' '}
+                {countText(routine.totalSets, 'set')}
+              </ThemedText>
+            </Card>
+          </Pressable>
         ))
       )}
 
@@ -98,6 +107,9 @@ const styles = StyleSheet.create({
   centered: {
     alignItems: 'center',
     paddingVertical: Spacing.four,
+  },
+  pressed: {
+    opacity: 0.82,
   },
   rowName: {
     fontWeight: 600,

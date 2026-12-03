@@ -1,7 +1,6 @@
-import { DarkTheme, ThemeProvider } from 'expo-router';
+import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 
-import AppTabs from '@/components/app-tabs';
 import { DatabaseProvider } from '@/components/database-provider';
 import { Colors } from '@/constants/theme';
 
@@ -17,12 +16,12 @@ const navigationTheme = {
   },
 };
 
-export default function TabLayout() {
+export default function RootLayout() {
   return (
     <ThemeProvider value={navigationTheme}>
       <StatusBar style="light" />
       <DatabaseProvider>
-        <AppTabs />
+        <Stack screenOptions={{ headerShown: false }} />
       </DatabaseProvider>
     </ThemeProvider>
   );
