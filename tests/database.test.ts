@@ -22,13 +22,21 @@ import {
   type RoutineInput,
 } from '../src/database/routine-repository.ts';
 import {
+  est1RM,
+  isPersonalRecord,
+} from '../src/database/personal-records.ts';
+import {
   addWorkoutExercise,
   addWorkoutSet,
   cancelWorkout,
   completeSet,
   finishWorkout,
   getActiveWorkout,
+  getExerciseBests,
+  getExerciseVolumeTrend,
+  getLastPerformance,
   getWorkoutById,
+  listExerciseHistory,
   listRecent,
   removeWorkoutExercise,
   removeWorkoutSet,
@@ -36,6 +44,7 @@ import {
   startEmptyWorkout,
   startWorkoutFromRoutine,
   uncompleteSet,
+  type ExerciseBests,
 } from '../src/database/workout-repository.ts';
 import { seedExercises } from '../src/database/seed-exercises.ts';
 
@@ -1033,6 +1042,185 @@ async function startSingleSetWorkout(db: SQLiteDatabase) {
   const exerciseId = workout.exercises[0]?.id ?? '';
   return { workout, setId, workoutExerciseId: exerciseId };
 }
+
+async function completeAllSets(db: SQLiteDatabase): Promise<void> {
+  const workout = await getActiveWorkout(db);
+  assert.ok(workout);
+  for (const entry of workout.exercises) {
+    for (const set of entry.sets) {
+      await completeSet(db, set.id, {
+        weightKg: set.weightKg ?? 0,
+        reps: set.reps ?? 1,
+      });
+    }
+  }
+}
+
+test('analytics ignore unticked sets', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+  const extra = await createCustomExercise(db, customInput('Second Press'));
+  const routine = await createRoutine(db, {
+    name: 'Two Set Day',
+    description: null,
+    entries: [
+      { exerciseId: exercise.id, targetSets: 1 },
+      { exerciseId: extra.id, targetSets: 1 },
+    ],
+  });
+  const workout = await startWorkoutFromRoutine(db, routine.id);
+  const firstId = workout.exercises[0]?.sets[0]?.id ?? '';
+  await completeSet(db, firstId, { weightKg: 80, reps: 6 });
+
+  const otherBests = await getExerciseBests(db, extra.id);
+  assert.equal(otherBests.bestWeight, null);
+  const trend = await getExerciseVolumeTrend(db, exercise.id);
+  assert.equal(trend.length, 0);
+  await finishWorkout(db, workout.id);
+  const bests = await getExerciseBests(db, exercise.id);
+  assert.equal(bests.bestWeight, 80);
+  assert.equal(bests.bestBodyweightReps, null);
+  const finished = await getWorkoutById(db, workout.id);
+  assert.equal(finished?.status, 'completed');
+  const trendAfter = await getExerciseVolumeTrend(db, exercise.id);
+  assert.equal(trendAfter.length, 1);
+  assert.equal(trendAfter[0]?.volume, 480);
+  const last = await getLastPerformance(db, exercise.id);
+  assert.equal(last?.sets.length, 1);
+  assert.equal(last?.sets[0]?.weightKg, 80);
+  assert.equal(last?.sets[0]?.reps, 6);
+  const history = await listExerciseHistory(db, exercise.id, 10);
+  assert.equal(history.length, 1);
+  assert.equal(history[0]?.workoutName, 'Two Set Day');
+});
+
+test('cancelled workouts are excluded', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+  const routine = await createRoutine(db, workoutRoutineInput('Keep Me', exercise.id));
+  const cancelledRoutine = await createRoutine(db, routineInput('Drop Me', [exercise.id]));
+
+  const kept = await startWorkoutFromRoutine(db, routine.id);
+  await completeSet(db, kept.exercises[0]?.sets[0]?.id ?? '', { weightKg: 50, reps: 5 });
+  await finishWorkout(db, kept.id);
+
+  const dropped = await startWorkoutFromRoutine(db, cancelledRoutine.id);
+  await completeSet(db, dropped.exercises[0]?.sets[0]?.id ?? '', { weightKg: 200, reps: 3 });
+  await cancelWorkout(db, dropped.id);
+
+  assert.equal((await listRecent(db)).length, 1);
+  const history = await listExerciseHistory(db, exercise.id, 10);
+  assert.equal(history.length, 1);
+  assert.ok(history.every((row) => row.workoutName === 'Keep Me'));
+  const trend = await getExerciseVolumeTrend(db, exercise.id);
+  assert.equal(trend.length, 1);
+  const bests = await getExerciseBests(db, exercise.id);
+  assert.equal(bests.bestWeight, 50);
+});
+
+test('bests math gates reps and ignores nulls', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+  const routine = await createRoutine(db, workoutRoutineInput('Heavy Day', exercise.id));
+  const workout = await startWorkoutFromRoutine(db, routine.id);
+  for (const set of workout.exercises[0]?.sets ?? []) {
+    await saveSetValues(db, set.id, { weightKg: null, reps: null });
+  }
+  await completeSet(db, workout.exercises[0]?.sets[0]?.id ?? '', { weightKg: 100, reps: 20 });
+  await finishWorkout(db, workout.id);
+
+  const bests = await getExerciseBests(db, exercise.id);
+  assert.equal(bests.bestWeight, 100);
+  assert.equal(bests.bestEst1RM, null);
+  assert.equal(isPersonalRecord(100, 20, bests), null);
+  assert.equal(isPersonalRecord(101, 20, bests), 'weight');
+  assert.equal(isPersonalRecord(null, 8, bests), null);
+});
+
+test('first set never badges', async (t) => {
+  assert.equal(est1RM(100, 5), 112.5);
+  assert.equal(est1RM(100, 0), null);
+  assert.equal(est1RM(100, 13), null);
+  assert.equal(
+    isPersonalRecord(80, 6, { bestWeight: null, bestEst1RM: null, bestBodyweightReps: null }),
+    null,
+  );
+});
+
+test('ties do not badge', async (t) => {
+  const bests: ExerciseBests = { bestWeight: 100, bestEst1RM: 112.5, bestBodyweightReps: 10 };
+  assert.equal(isPersonalRecord(100, 5, bests), null);
+  assert.equal(isPersonalRecord(100.5, 5, bests), 'weight');
+  assert.equal(isPersonalRecord(90, 5, { bestWeight: 100, bestEst1RM: 100, bestBodyweightReps: null }), 'strength');
+  assert.equal(isPersonalRecord(0, 10, bests), null);
+  assert.equal(isPersonalRecord(0, 11, bests), 'reps');
+});
+
+test('bodyweight PRs come from reps', async (t) => {
+  const bests: ExerciseBests = { bestWeight: null, bestEst1RM: null, bestBodyweightReps: 12 };
+  assert.equal(isPersonalRecord(0, 15, bests), 'reps');
+  assert.equal(isPersonalRecord(0, 12, bests), null);
+  assert.equal(isPersonalRecord(0, 15, { bestWeight: 200, bestEst1RM: 250, bestBodyweightReps: 12 }), 'reps');
+});
+
+test('history orders newest first with limit', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+
+  for (const name of ['First Round', 'Second Round']) {
+    const routine = await createRoutine(db, routineInput(name, [exercise.id]));
+    const workout = await startWorkoutFromRoutine(db, routine.id);
+    await completeSet(db, workout.exercises[0]?.sets[0]?.id ?? '', { weightKg: 60, reps: 8 });
+    await finishWorkout(db, workout.id);
+  }
+
+  const history = await listExerciseHistory(db, exercise.id, 10);
+  assert.equal(history.length, 2);
+  assert.equal(history[0]?.workoutName, 'Second Round');
+  assert.equal(history[1]?.workoutName, 'First Round');
+  const limited = await listExerciseHistory(db, exercise.id, 1);
+  assert.equal(limited.length, 1);
+  assert.equal(limited[0]?.workoutName, 'Second Round');
+});
+
+test('volume trend is oldest-first', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+
+  const light = await createRoutine(db, workoutRoutineInput('Light Day', exercise.id));
+  const startedLight = await startWorkoutFromRoutine(db, light.id);
+  await completeSet(db, startedLight.exercises[0]?.sets[0]?.id ?? '', { weightKg: 60, reps: 8 });
+  await finishWorkout(db, startedLight.id);
+
+  const heavy = await createRoutine(db, {
+    name: 'Heavy Day',
+    description: null,
+    entries: [{ exerciseId: exercise.id, targetSets: 1, targetWeightKg: 100, targetRepsMin: 5 }],
+  });
+  const startedHeavy = await startWorkoutFromRoutine(db, heavy.id);
+  await completeSet(db, startedHeavy.exercises[0]?.sets[0]?.id ?? '', { weightKg: 100, reps: 5 });
+  await finishWorkout(db, startedHeavy.id);
+
+  const trend = await getExerciseVolumeTrend(db, exercise.id);
+  assert.equal(trend.length, 2);
+  assert.equal(trend[0]?.volume, 480);
+  assert.equal(trend[1]?.volume, 500);
+});
 
 test('draft values save without completing', async (t) => {
   const { db, sqlite } = createTestDatabase();

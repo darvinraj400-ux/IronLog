@@ -577,3 +577,155 @@ export async function removeWorkoutExercise(db: SQLiteDatabase, workoutExerciseI
     await renumberExercises(db, context.workoutId);
   });
 }
+
+export type ExerciseSetRecord = {
+  id: string;
+  workoutId: string;
+  workoutName: string;
+  completedAt: string;
+  weightKg: number | null;
+  reps: number | null;
+};
+
+export type ExerciseBests = {
+  bestWeight: number | null;
+  bestEst1RM: number | null;
+  bestBodyweightReps: number | null;
+};
+
+export type ExerciseVolumePoint = {
+  workoutId: string;
+  label: string;
+  volume: number;
+};
+
+export type LastPerformance = {
+  completedAt: string;
+  sets: { weightKg: number | null; reps: number | null }[];
+} | null;
+
+const ELIGIBLE_SETS = `s.is_completed = 1 AND s.weight_kg IS NOT NULL AND s.reps IS NOT NULL`;
+
+export async function listExerciseHistory(
+  db: SQLiteDatabase,
+  exerciseId: string,
+  limit: number,
+): Promise<ExerciseSetRecord[]> {
+  const rows = await db.getAllAsync<
+    ExerciseSetRecord & { workout_id: string; workout_name: string; completed_at: string; weight_kg: number | null }
+  >(
+    `SELECT s.id, we.workout_id, w.name AS workout_name, w.completed_at,
+       s.weight_kg, s.reps
+     FROM workout_sets s
+     JOIN workout_exercises we ON we.id = s.workout_exercise_id
+     JOIN workouts w ON w.id = we.workout_id
+     WHERE we.exercise_id = ? AND w.status = 'completed' AND ${ELIGIBLE_SETS}
+     ORDER BY w.completed_at DESC, s.position ASC
+     LIMIT ?`,
+    [exerciseId, limit],
+  );
+  return rows.map((row) => ({
+    id: row.id,
+    workoutId: row.workout_id,
+    workoutName: row.workout_name,
+    completedAt: row.completed_at,
+    weightKg: row.weight_kg,
+    reps: row.reps,
+  }));
+}
+
+export async function getExerciseBests(
+  db: SQLiteDatabase,
+  exerciseId: string,
+  excludeWorkoutId?: string,
+): Promise<ExerciseBests> {
+  const params: string[] = [exerciseId];
+  let exclusion = '';
+  if (excludeWorkoutId) {
+    exclusion = 'AND we.workout_id != ?';
+    params.push(excludeWorkoutId);
+  }
+  const row = await db.getFirstAsync<{
+    best_weight: number | null;
+    best_est_1rm: number | null;
+    best_bodyweight_reps: number | null;
+  }>(
+    `SELECT MAX(s.weight_kg) AS best_weight,
+       MAX(CASE WHEN s.reps BETWEEN 1 AND 12 THEN s.weight_kg * 36.0 / (37 - s.reps) END) AS best_est_1rm,
+       MAX(CASE WHEN s.weight_kg = 0 THEN s.reps END) AS best_bodyweight_reps
+     FROM workout_sets s
+     JOIN workout_exercises we ON we.id = s.workout_exercise_id
+     JOIN workouts w ON w.id = we.workout_id
+     WHERE we.exercise_id = ? AND w.status = 'completed' AND ${ELIGIBLE_SETS} ${exclusion}`,
+    params,
+  );
+  return {
+    bestWeight: row?.best_weight ?? null,
+    bestEst1RM: row?.best_est_1rm ?? null,
+    bestBodyweightReps: row?.best_bodyweight_reps ?? null,
+  };
+}
+
+export async function getExerciseVolumeTrend(
+  db: SQLiteDatabase,
+  exerciseId: string,
+  limit = 8,
+): Promise<ExerciseVolumePoint[]> {
+  const rows = await db.getAllAsync<{ workout_id: string; completed_at: string; volume: number }>(
+    `SELECT we.workout_id, w.completed_at, SUM(s.weight_kg * s.reps) AS volume
+     FROM workout_sets s
+     JOIN workout_exercises we ON we.id = s.workout_exercise_id
+     JOIN workouts w ON w.id = we.workout_id
+     WHERE we.exercise_id = ? AND w.status = 'completed' AND ${ELIGIBLE_SETS}
+     GROUP BY we.workout_id
+     ORDER BY w.completed_at DESC
+     LIMIT ?`,
+    [exerciseId, limit],
+  );
+  return rows
+    .slice()
+    .reverse()
+    .map((row) => ({
+      workoutId: row.workout_id,
+      label: row.completed_at,
+      volume: row.volume,
+    }));
+}
+
+export async function getLastPerformance(
+  db: SQLiteDatabase,
+  exerciseId: string,
+  excludeWorkoutId?: string,
+): Promise<LastPerformance> {
+  const params: string[] = [exerciseId];
+  let exclusion = '';
+  if (excludeWorkoutId) {
+    exclusion = 'AND w.id != ?';
+    params.push(excludeWorkoutId);
+  }
+  const workout = await db.getFirstAsync<{ id: string; completed_at: string }>(
+    `SELECT DISTINCT w.id, w.completed_at
+     FROM workouts w
+     JOIN workout_exercises we ON we.workout_id = w.id
+     JOIN workout_sets s ON s.workout_exercise_id = we.id
+     WHERE we.exercise_id = ? AND w.status = 'completed' AND ${ELIGIBLE_SETS} ${exclusion}
+     ORDER BY w.completed_at DESC
+     LIMIT 1`,
+    params,
+  );
+  if (!workout) {
+    return null;
+  }
+  const sets = await db.getAllAsync<{ weight_kg: number | null; reps: number | null }>(
+    `SELECT s.weight_kg, s.reps
+     FROM workout_sets s
+     JOIN workout_exercises we ON we.id = s.workout_exercise_id
+     WHERE we.workout_id = ? AND we.exercise_id = ?
+     ORDER BY s.position ASC`,
+    [workout.id, exerciseId],
+  );
+  return {
+    completedAt: workout.completed_at,
+    sets: sets.map((set) => ({ weightKg: set.weight_kg, reps: set.reps })),
+  };
+}
