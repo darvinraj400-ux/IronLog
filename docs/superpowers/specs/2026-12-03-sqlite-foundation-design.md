@@ -84,4 +84,4 @@ Coverage includes:
 - Custom exercise create/list/edit/archive, stable IDs, validation, and case-insensitive duplicate rejection.
 - Static checks, Expo Doctor, Android bundling, and browser/native initialization.
 
-Physical Android evidence remains necessary for actual provider persistence and seed counts across restarts. Tests never touch the app's on-device database.
+Physical Android evidence for actual provider persistence and seed counts across restarts was confirmed by the user on 2026-12-03. Tests never touch the app's on-device database.

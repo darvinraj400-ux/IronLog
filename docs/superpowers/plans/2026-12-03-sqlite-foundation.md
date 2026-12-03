@@ -182,7 +182,7 @@ Start `npx expo start --offline`, confirm `packager-status:running`, and request
 Run: `git status --short` and inspect the diff since Task 1's base.
 Expected: only the approved SQLite dependency/config/source/tests/docs; no native folders, deleted user files, or workout database files committed.
 
-- [ ] **Step 4: Complete or hand off physical persistence verification**
+- [x] **Step 4: Complete or hand off physical persistence verification**
 
 On the phone, open IronLog twice and confirm normal startup with no storage error or duplicate exercise seed. If available, use Expo CLI Shift+M → Open expo-sqlite to verify 21 exercise rows. Record device evidence or mark this explicitly pending; never reset the database to make the check easier.
 
@@ -195,4 +195,4 @@ On the phone, open IronLog twice and confirm normal startup with no storage erro
 - Android entry bundle: HTTP 200, 8,864,644 bytes, 1,825 modules, no Metro errors.
 - Web `/`: loading gate resolved to Home; Settings shows the active SQLite copy; `crossOriginIsolated=true`; SharedArrayBuffer and OPFS available; 0 console errors or warnings.
 - Repository scope: diff since `43f938e` contains only approved SQLite dependency/config/source/tests/docs; no native folders or database files; `.serena/` remains untracked.
-- Physical Android persistence across restarts: **pending user device verification** — open IronLog twice and confirm no storage error or duplicate seed; optionally use Expo CLI `Shift+M` → **Open expo-sqlite** to confirm 21 exercise rows.
+- Physical Android persistence across restarts: **user confirmed testing completed on 2026-12-03**.
