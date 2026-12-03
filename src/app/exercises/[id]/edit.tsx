@@ -16,20 +16,22 @@ import {
 } from '@/database/exercise-repository';
 
 export default function EditExerciseScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id: rawId } = useLocalSearchParams<{ id: string | string[] }>();
+  const id = Array.isArray(rawId) ? rawId[0] : rawId;
   const db = useSQLiteContext();
   const [exercise, setExercise] = useState<Exercise | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const requestId = useRef(0);
 
-  const goBack = () => router.dismissTo({ pathname: '/exercises/[id]', params: { id } });
   const goToList = () => router.dismissTo('/exercises');
+  const goBack = () =>
+    id ? router.dismissTo({ pathname: '/exercises/[id]', params: { id } }) : goToList();
 
   const loadExercise = useCallback(async () => {
     const request = ++requestId.current;
     setError(null);
     try {
-      const row = await getExerciseById(db, id);
+      const row = id ? await getExerciseById(db, id) : null;
       if (request === requestId.current) {
         setExercise(row);
       }
@@ -95,6 +97,7 @@ export default function EditExerciseScreen() {
   return (
     <Screen title="Edit exercise" onBack={goBack}>
       <ExerciseForm
+        key={`${exercise.id}-${exercise.updatedAt}`}
         initialValues={exercise}
         submitLabel="Save changes"
         onCancel={goBack}

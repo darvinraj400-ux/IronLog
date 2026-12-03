@@ -86,12 +86,26 @@ async function assertNameAvailable(
   excludeId?: string,
 ): Promise<void> {
   const existing = await db.getFirstAsync<{ id: string }>(
-    'SELECT id FROM exercises WHERE name = ? AND id != ?',
+    'SELECT id FROM exercises WHERE name = ? COLLATE NOCASE AND id != ?',
     [name, excludeId ?? ''],
   );
   if (existing) {
     throw new Error('An exercise with this name already exists.');
   }
+}
+
+async function rethrowSaveError(
+  db: SQLiteDatabase,
+  name: string,
+  excludeId: string | undefined,
+  error: unknown,
+): Promise<never> {
+  try {
+    await assertNameAvailable(db, name, excludeId);
+  } catch (duplicate) {
+    throw duplicate;
+  }
+  rethrowRepositoryError(error);
 }
 
 export async function listActiveExercises(db: SQLiteDatabase): Promise<Exercise[]> {
@@ -137,7 +151,7 @@ export async function createCustomExercise(
     }
     return mapExercise(row);
   } catch (error) {
-    rethrowRepositoryError(error);
+    return rethrowSaveError(db, values.name, undefined, error);
   }
 }
 
@@ -160,7 +174,7 @@ export async function updateCustomExercise(
       throw new Error('Custom exercise not found or already archived.');
     }
   } catch (error) {
-    rethrowRepositoryError(error);
+    return rethrowSaveError(db, values.name, id, error);
   }
 }
 

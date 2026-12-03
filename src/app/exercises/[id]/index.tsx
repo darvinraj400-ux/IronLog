@@ -15,13 +15,15 @@ import {
 } from '@/database/exercise-repository';
 
 export default function ExerciseDetailScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id: rawId } = useLocalSearchParams<{ id: string | string[] }>();
+  const id = Array.isArray(rawId) ? rawId[0] : rawId;
   const db = useSQLiteContext();
   const [exercise, setExercise] = useState<Exercise | null | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [confirmingArchive, setConfirmingArchive] = useState(false);
   const [archiving, setArchiving] = useState(false);
   const requestId = useRef(0);
+  const archivingRef = useRef(false);
 
   const goBack = () => router.dismissTo('/exercises');
 
@@ -29,7 +31,7 @@ export default function ExerciseDetailScreen() {
     const request = ++requestId.current;
     setError(null);
     try {
-      const row = await getExerciseById(db, id);
+      const row = id ? await getExerciseById(db, id) : null;
       if (request === requestId.current) {
         setExercise(row);
       }
@@ -50,7 +52,8 @@ export default function ExerciseDetailScreen() {
   );
 
   async function handleArchive() {
-    if (!exercise) return;
+    if (!exercise || archivingRef.current) return;
+    archivingRef.current = true;
     setArchiving(true);
     setError(null);
     try {
@@ -58,7 +61,7 @@ export default function ExerciseDetailScreen() {
       goBack();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not archive the exercise.');
-      setConfirmingArchive(false);
+      archivingRef.current = false;
       setArchiving(false);
     }
   }
@@ -107,7 +110,11 @@ export default function ExerciseDetailScreen() {
         <DetailRow label="Description" value={exercise.description ?? 'No description.'} />
       </Card>
 
-      {error ? <ThemedText themeColor="danger">{error}</ThemedText> : null}
+      {error ? (
+        <ThemedText themeColor="danger" accessibilityRole="alert">
+          {error}
+        </ThemedText>
+      ) : null}
 
       {exercise.isCustom ? (
         <>

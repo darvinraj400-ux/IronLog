@@ -464,3 +464,75 @@ test('archiving built-in exercises is rejected', async (t) => {
   const active = await listActiveExercises(db);
   assert.ok(active.some((exercise) => exercise.id === 'ex_bench_press'));
 });
+
+test('getExerciseById returns built-in exercises', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+
+  const found = await getExerciseById(db, 'ex_bench_press');
+  assert.equal(found?.name, 'Bench Press');
+  assert.equal(found?.isCustom, false);
+});
+
+test('exercise names reject duplicates differing by case and spaces', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+
+  await assert.rejects(
+    createCustomExercise(db, customInput('  BENCH PRESS  ')),
+    /An exercise with this name already exists/,
+  );
+});
+
+test('updating with blank fields rejects without changing the row', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const created = await createCustomExercise(db, customInput());
+
+  await assert.rejects(updateCustomExercise(db, created.id, customInput('   ')), /required/);
+
+  const found = await getExerciseById(db, created.id);
+  assert.equal(found?.name, 'Custom Test Press');
+});
+
+test('updating an exercise to its own name with different case succeeds', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const created = await createCustomExercise(db, customInput());
+
+  await updateCustomExercise(db, created.id, customInput('CUSTOM TEST PRESS'));
+
+  const found = await getExerciseById(db, created.id);
+  assert.equal(found?.name, 'CUSTOM TEST PRESS');
+});
+
+test('duplicate insert reports the friendly error when the pre-check races', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+
+  let reads = 0;
+  const racingDb = {
+    ...db,
+    getFirstAsync: async <T>(): Promise<T | null> => {
+      reads += 1;
+      if (reads === 1) return null;
+      if (reads === 2) throw new Error('Error finalizing statement');
+      return { id: 'ex_bench_press' } as T;
+    },
+  } as unknown as SQLiteDatabase;
+
+  await assert.rejects(
+    createCustomExercise(racingDb, customInput('Bench Press')),
+    /An exercise with this name already exists/,
+  );
+});

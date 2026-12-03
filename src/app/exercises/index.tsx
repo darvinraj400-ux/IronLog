@@ -98,53 +98,73 @@ export default function ExercisesScreen() {
 
       <AppButton label="New exercise" onPress={() => router.push('/exercises/new')} />
 
-      {error ? (
-        <Card>
-          <ThemedText themeColor="danger">{error}</ThemedText>
-          <AppButton
-            label="Try again"
-            variant="secondary"
-            onPress={() => void loadExercises()}
-          />
-        </Card>
-      ) : exercises === null ? (
-        <View style={styles.centered}>
-          <ActivityIndicator color={Colors.dark.accent} />
-        </View>
-      ) : filtered.length === 0 ? (
-        <Card>
-          <ThemedText>
-            {hasFilters ? 'No exercises match your search.' : 'No exercises yet.'}
-          </ThemedText>
-          {hasFilters ? (
-            <AppButton label="Clear filters" variant="secondary" onPress={clearFilters} />
-          ) : null}
-        </Card>
+      {exercises === null ? (
+        error ? (
+          <Card>
+            <ThemedText themeColor="danger" accessibilityRole="alert">
+              {error}
+            </ThemedText>
+            <AppButton
+              label="Try again"
+              variant="secondary"
+              onPress={() => void loadExercises()}
+            />
+          </Card>
+        ) : (
+          <View style={styles.centered}>
+            <ActivityIndicator color={Colors.dark.accent} />
+          </View>
+        )
       ) : (
-        filtered.map((exercise) => (
-          <Pressable
-            key={exercise.id}
-            accessibilityRole="button"
-            accessibilityLabel={`${exercise.name}, ${exercise.muscleGroup}, ${exercise.equipment}${exercise.isCustom ? ', custom' : ''}`}
-            onPress={() =>
-              router.push({ pathname: '/exercises/[id]', params: { id: exercise.id } })
-            }
-            style={({ pressed }) => pressed && styles.pressed}>
-            <Card style={styles.row}>
-              <View style={styles.rowText}>
-                <ThemedText style={styles.rowName}>{exercise.name}</ThemedText>
-                <ThemedText type="small" themeColor="textSecondary">
-                  {exercise.muscleGroup} · {exercise.equipment}
-                </ThemedText>
-              </View>
-              {exercise.isCustom ? (
-                <ThemedText type="small" themeColor="accent">
-                  Custom
-                </ThemedText>
+        <>
+          {error ? (
+            <Card>
+              <ThemedText themeColor="danger" accessibilityRole="alert">
+                {error}
+              </ThemedText>
+              <AppButton
+                label="Try again"
+                variant="secondary"
+                onPress={() => void loadExercises()}
+              />
+            </Card>
+          ) : null}
+          {filtered.length === 0 ? (
+            <Card>
+              <ThemedText>
+                {hasFilters ? 'No exercises match your search.' : 'No exercises yet.'}
+              </ThemedText>
+              {hasFilters ? (
+                <AppButton label="Clear filters" variant="secondary" onPress={clearFilters} />
               ) : null}
             </Card>
-          </Pressable>
-        ))
+          ) : (
+            filtered.map((exercise) => (
+              <Pressable
+                key={exercise.id}
+                accessibilityRole="button"
+                accessibilityLabel={`${exercise.name}, ${exercise.muscleGroup}, ${exercise.equipment}${exercise.isCustom ? ', custom' : ''}`}
+                onPress={() =>
+                  router.push({ pathname: '/exercises/[id]', params: { id: exercise.id } })
+                }
+                style={({ pressed }) => pressed && styles.pressed}>
+                <Card style={styles.row}>
+                  <View style={styles.rowText}>
+                    <ThemedText style={styles.rowName}>{exercise.name}</ThemedText>
+                    <ThemedText type="small" themeColor="textSecondary">
+                      {exercise.muscleGroup} · {exercise.equipment}
+                    </ThemedText>
+                  </View>
+                  {exercise.isCustom ? (
+                    <ThemedText type="small" themeColor="accent">
+                      Custom
+                    </ThemedText>
+                  ) : null}
+                </Card>
+              </Pressable>
+            ))
+          )}
+        </>
       )}
     </Screen>
   );
@@ -231,6 +251,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'space-between',
+    minHeight: 44,
   },
   rowName: {
     fontWeight: 600,

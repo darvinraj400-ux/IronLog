@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
@@ -35,14 +35,16 @@ export function ExerciseForm({
   const [description, setDescription] = useState(initialValues.description ?? '');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const busyRef = useRef(false);
 
   async function handleSubmit() {
-    if (saving) return;
+    if (busyRef.current) return;
     if (!name.trim() || !muscleGroup.trim() || !equipment.trim() || !movementPattern.trim()) {
       setError('Exercise name, muscle group, equipment, and movement pattern are required.');
       return;
     }
 
+    busyRef.current = true;
     setSaving(true);
     setError(null);
     try {
@@ -55,6 +57,7 @@ export function ExerciseForm({
       });
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not save the exercise.');
+      busyRef.current = false;
       setSaving(false);
     }
   }
@@ -94,7 +97,11 @@ export function ExerciseForm({
         style={styles.description}
       />
 
-      {error ? <ThemedText themeColor="danger">{error}</ThemedText> : null}
+      {error ? (
+        <ThemedText themeColor="danger" accessibilityRole="alert">
+          {error}
+        </ThemedText>
+      ) : null}
 
       <AppButton
         label={saving ? 'Saving…' : submitLabel}

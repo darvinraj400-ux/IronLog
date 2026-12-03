@@ -86,4 +86,4 @@ It would lose the tab context and make the library feel detached from the rest o
 
 - Moving the Exercises tab into a folder changes its route shape; verify both native tabs and the web tab trigger still resolve.
 - Client-side search and filtering suit a single-user library; move filtering into SQL only if the library grows large.
-- Archived exercises cannot be restored in this milestone; the confirmation copy makes that clear.
+- Archived exercises cannot be restored in this milestone; the confirmation copy makes that clear. Archived names stay reserved by the table-wide `UNIQUE` constraint, so a new exercise cannot reuse an archived name.
