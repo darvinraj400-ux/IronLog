@@ -8,6 +8,7 @@ import { migrateDatabase } from '../src/database/migrations.ts';
 import {
   archiveExercise,
   createCustomExercise,
+  getExerciseById,
   listActiveExercises,
   updateCustomExercise,
   type CustomExerciseInput,
@@ -397,7 +398,7 @@ test('archiving hides an exercise without deleting its record', async (t) => {
     .prepare('SELECT archived_at FROM exercises WHERE id = ?')
     .get(created.id) as { archived_at: string | null };
   assert.equal(typeof archived.archived_at, 'string');
-  await assert.rejects(archiveExercise(db, created.id), /Exercise not found or already archived/);
+  await assert.rejects(archiveExercise(db, created.id), /Custom exercise not found or already archived/);
 });
 
 test('blank required exercise fields reject without inserting a row', async (t) => {
@@ -422,4 +423,39 @@ test('exercise names reject case-insensitive duplicates', async (t) => {
     createCustomExercise(db, customInput('bench press')),
     /An exercise with this name already exists/,
   );
+});
+
+test('getExerciseById returns only active exercises', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const created = await createCustomExercise(db, customInput());
+
+  const found = await getExerciseById(db, created.id);
+  assert.equal(found?.id, created.id);
+  assert.equal(found?.name, 'Custom Test Press');
+  assert.equal(await getExerciseById(db, 'missing'), null);
+
+  await archiveExercise(db, created.id);
+  assert.equal(await getExerciseById(db, created.id), null);
+});
+
+test('archiving built-in exercises is rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+
+  await assert.rejects(
+    archiveExercise(db, 'ex_bench_press'),
+    /Custom exercise not found or already archived/,
+  );
+
+  const row = sqlite
+    .prepare('SELECT archived_at FROM exercises WHERE id = ?')
+    .get('ex_bench_press') as { archived_at: string | null };
+  assert.equal(row.archived_at, null);
+  const active = await listActiveExercises(db);
+  assert.ok(active.some((exercise) => exercise.id === 'ex_bench_press'));
 });

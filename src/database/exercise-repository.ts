@@ -89,6 +89,18 @@ export async function listActiveExercises(db: SQLiteDatabase): Promise<Exercise[
   return rows.map(mapExercise);
 }
 
+export async function getExerciseById(
+  db: SQLiteDatabase,
+  id: string,
+): Promise<Exercise | null> {
+  const row = await db.getFirstAsync<ExerciseRow>(
+    `SELECT ${EXERCISE_COLUMNS} FROM exercises
+     WHERE id = ? AND archived_at IS NULL`,
+    [id],
+  );
+  return row ? mapExercise(row) : null;
+}
+
 export async function createCustomExercise(
   db: SQLiteDatabase,
   input: CustomExerciseInput,
@@ -139,10 +151,10 @@ export async function updateCustomExercise(
 export async function archiveExercise(db: SQLiteDatabase, id: string): Promise<void> {
   const now = new Date().toISOString();
   const result = await db.runAsync(
-    'UPDATE exercises SET archived_at = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL',
+    'UPDATE exercises SET archived_at = ?, updated_at = ? WHERE id = ? AND is_custom = 1 AND archived_at IS NULL',
     [now, now, id],
   );
   if (result.changes !== 1) {
-    throw new Error('Exercise not found or already archived.');
+    throw new Error('Custom exercise not found or already archived.');
   }
 }
