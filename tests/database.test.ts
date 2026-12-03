@@ -1195,6 +1195,35 @@ test('history orders newest first with limit', async (t) => {
   assert.equal(limited[0]?.workoutName, 'Second Round');
 });
 
+test('history breaks completed_at ties deterministically', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+
+  const first = await startWorkoutFromRoutine(db, (await createRoutine(db, routineInput('Tie A', [exercise.id]))).id);
+  await completeSet(db, first.exercises[0]?.sets[0]?.id ?? '', { weightKg: 60, reps: 8 });
+  await finishWorkout(db, first.id);
+  const second = await startWorkoutFromRoutine(db, (await createRoutine(db, routineInput('Tie B', [exercise.id]))).id);
+  await completeSet(db, second.exercises[0]?.sets[0]?.id ?? '', { weightKg: 60, reps: 8 });
+  await finishWorkout(db, second.id);
+  const tiedAt = new Date(Date.now() + 3600000).toISOString();
+  sqlite.prepare("UPDATE workouts SET completed_at = ? WHERE status = 'completed'").run(tiedAt);
+
+  const recent = await listRecent(db);
+  assert.deepEqual(
+    recent.map((workout) => workout.name),
+    ['Tie B', 'Tie A'],
+  );
+  const history = await listExerciseHistory(db, exercise.id, 10);
+  assert.deepEqual(
+    history.map((row) => row.workoutName),
+    ['Tie B', 'Tie A'],
+  );
+  assert.equal((await getLastPerformance(db, exercise.id))?.completedAt, tiedAt);
+});
+
 test('volume trend is oldest-first', async (t) => {
   const { db, sqlite } = createTestDatabase();
   t.after(() => sqlite.close());

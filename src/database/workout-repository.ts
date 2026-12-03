@@ -213,7 +213,7 @@ export async function listRecent(db: SQLiteDatabase, limit = 5): Promise<Workout
          WHERE we.workout_id = w.id) AS total_sets
      FROM workouts w
      WHERE w.status = 'completed'
-     ORDER BY w.completed_at DESC
+     ORDER BY w.completed_at DESC, w.rowid DESC
      LIMIT ?`,
     [limit],
   );
@@ -655,7 +655,7 @@ export async function listExerciseHistory(
      JOIN workout_exercises we ON we.id = s.workout_exercise_id
      JOIN workouts w ON w.id = we.workout_id
      WHERE we.exercise_id = ? AND w.status = 'completed' AND ${ELIGIBLE_SETS}
-     ORDER BY w.completed_at DESC, s.position ASC
+     ORDER BY w.completed_at DESC, w.rowid DESC, s.position ASC
      LIMIT ?`,
     [exerciseId, limit],
   );
@@ -744,7 +744,7 @@ export async function getLastPerformance(
      JOIN workout_exercises we ON we.workout_id = w.id
      JOIN workout_sets s ON s.workout_exercise_id = we.id
      WHERE we.exercise_id = ? AND w.status = 'completed' AND ${ELIGIBLE_SETS} ${exclusion}
-     ORDER BY w.completed_at DESC
+     ORDER BY w.completed_at DESC, w.rowid DESC
      LIMIT 1`,
     params,
   );
