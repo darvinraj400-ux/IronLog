@@ -1077,8 +1077,7 @@ test('completing a set requires weight and reps', async (t) => {
   assert.equal(found?.exercises[0]?.sets[0]?.isCompleted, false);
 });
 
-test('complete and uncomplete roundtrip keeps values', async (t) => {
-  const { db, sqlite } = createTestDatabase();
+test('complete and uncomplete roundtrip keeps values', async (t) => {  const { db, sqlite } = createTestDatabase();
   t.after(() => sqlite.close());
   await migrateDatabase(db);
   await seedExercises(db);
@@ -1092,6 +1091,43 @@ test('complete and uncomplete roundtrip keeps values', async (t) => {
   assert.equal(found?.exercises[0]?.sets[0]?.isCompleted, false);
   assert.equal(found?.exercises[0]?.sets[0]?.weightKg, 60);
   assert.equal(found?.exercises[0]?.sets[0]?.reps, 8);
+});
+
+test('clearing a completed set is rejected without changing the row', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const { setId } = await startSingleSetWorkout(db);
+  await completeSet(db, setId, { weightKg: 60, reps: 8 });
+
+  await assert.rejects(
+    saveSetValues(db, setId, { weightKg: null, reps: 8 }),
+    /Enter weight and reps/,
+  );
+
+  const found = await getActiveWorkout(db);
+  assert.equal(found?.exercises[0]?.sets[0]?.weightKg, 60);
+  assert.equal(found?.exercises[0]?.sets[0]?.reps, 8);
+  assert.equal(found?.exercises[0]?.sets[0]?.isCompleted, true);
+});
+
+test('concurrent starts report the friendly message', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+
+  const [first, second] = await Promise.allSettled([startEmptyWorkout(db), startEmptyWorkout(db)]);
+  const fulfilled = [first, second].filter((result) => result.status === 'fulfilled');
+  const rejected = [first, second].filter((result) => result.status === 'rejected');
+  assert.equal(fulfilled.length, 1);
+  assert.equal(rejected.length, 1);
+  assert.match(
+    (rejected[0] as PromiseRejectedResult).reason.message,
+    /Finish or discard/,
+  );
+  assert.equal((await listRecent(db)).length, 0);
 });
 
 test('added exercise starts with one blank set', async (t) => {

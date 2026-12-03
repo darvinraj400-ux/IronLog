@@ -1,5 +1,5 @@
 import { useSQLiteContext } from 'expo-sqlite';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
@@ -42,6 +42,29 @@ export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
   const [busy, setBusy] = useState(false);
   const [busyRef] = useState(() => ({ current: false }));
 
+  // Flushes typed-but-unblurred drafts on unmount (e.g. tab switch mid-keystroke).
+  const liveRef = useRef({ workout, drafts });
+  useEffect(() => {
+    liveRef.current = { workout, drafts };
+  });
+  useEffect(() => {
+    return () => {
+      const snapshot = liveRef.current;
+      for (const entry of snapshot.workout.exercises) {
+        for (const set of entry.sets) {
+          const draft = snapshot.drafts[set.id];
+          if (!draft) continue;
+          const weight = draft.weight.trim() === '' ? null : Number(draft.weight);
+          const reps = draft.reps.trim() === '' ? null : Number(draft.reps);
+          if (typeof weight === 'number' && (!Number.isFinite(weight) || weight < 0)) continue;
+          if (typeof reps === 'number' && (!Number.isInteger(reps) || reps < 1)) continue;
+          if (weight === set.weightKg && reps === set.reps) continue;
+          void saveSetValues(db, set.id, { weightKg: weight, reps }).catch(() => undefined);
+        }
+      }
+    };
+  }, [db]);
+
   function draftFor(set: WorkoutSet): Draft {
     return (
       drafts[set.id] ?? {
@@ -65,12 +88,22 @@ export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
     await onChanged();
   }
 
+  // Serializes blur-saves so a tap that follows typing waits for the save
+  // instead of being silently dropped by the busy guard below.
+  const saveTail = useRef(Promise.resolve());
+  function enqueueSave(operation: () => Promise<void>): Promise<void> {
+    const run = saveTail.current.then(operation);
+    saveTail.current = run.catch(() => undefined);
+    return run;
+  }
+
   async function runGuarded(operation: () => Promise<void>) {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
     setError(null);
     try {
+      await saveTail.current;
       await operation();
       await refresh();
     } catch (err: unknown) {
@@ -104,7 +137,16 @@ export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
       setError('Enter valid numbers for weight and reps.');
       return;
     }
-    await runGuarded(() => saveSetValues(db, set.id, { weightKg: weight, reps }));
+    if (set.isCompleted && (weight == null || reps == null)) {
+      setError('Enter weight and reps to complete a set.');
+      return;
+    }
+    setError(null);
+    enqueueSave(() => saveSetValues(db, set.id, { weightKg: weight, reps })).catch(
+      (err: unknown) => {
+        setError(err instanceof Error ? err.message : 'Could not update the workout.');
+      },
+    );
   }
 
   async function handleTick(set: WorkoutSet) {

@@ -232,12 +232,17 @@ export async function listRecent(db: SQLiteDatabase, limit = 5): Promise<Workout
 export async function startEmptyWorkout(db: SQLiteDatabase): Promise<Workout> {
   await assertNoActiveWorkout(db);
   const now = new Date().toISOString();
-  const created = await db.getFirstAsync<{ id: string }>(
-    `INSERT INTO workouts (id, routine_id, name, started_at, completed_at, status, notes)
-     VALUES (lower(hex(randomblob(16))), NULL, ?, ?, NULL, 'active', NULL)
-     RETURNING id`,
-    [autoWorkoutName(), now],
-  );
+  let created;
+  try {
+    created = await db.getFirstAsync<{ id: string }>(
+      `INSERT INTO workouts (id, routine_id, name, started_at, completed_at, status, notes)
+       VALUES (lower(hex(randomblob(16))), NULL, ?, ?, NULL, 'active', NULL)
+       RETURNING id`,
+      [autoWorkoutName(), now],
+    );
+  } catch (error) {
+    mapUniqueWorkoutError(error);
+  }
   if (!created) {
     throw new Error('Could not start the workout.');
   }
@@ -303,7 +308,7 @@ export async function startWorkoutFromRoutine(
         );
       }
     }
-  });
+  }).catch(mapUniqueWorkoutError);
   const workout = await loadWorkout(db, workoutId);
   if (!workout) {
     throw new Error('Could not start the workout.');
@@ -315,6 +320,13 @@ export type SetValues = {
   weightKg: number | null;
   reps: number | null;
 };
+
+function mapUniqueWorkoutError(error: unknown): never {
+  if (error instanceof Error && /UNIQUE/i.test(error.message)) {
+    throw new Error('Finish or discard the current workout first.');
+  }
+  throw error;
+}
 
 type SetContext = {
   setId: string;
@@ -385,6 +397,9 @@ function validateDraftValues(weightKg: number | null, reps: number | null): void
 export async function saveSetValues(db: SQLiteDatabase, setId: string, values: SetValues): Promise<void> {
   validateDraftValues(values.weightKg, values.reps);
   const context = await setContext(db, setId);
+  if (context.isCompleted && (values.weightKg == null || values.reps == null)) {
+    throw new Error('Enter weight and reps to complete a set.');
+  }
   await db.runAsync('UPDATE workout_sets SET weight_kg = ?, reps = ? WHERE id = ?', [
     values.weightKg,
     values.reps,
