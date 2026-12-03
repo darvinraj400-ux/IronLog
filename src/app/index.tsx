@@ -1,22 +1,82 @@
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
+import { useSQLiteContext } from 'expo-sqlite';
+import { useCallback, useRef, useState } from 'react';
+import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { AppButton } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Screen } from '@/components/ui/screen';
+import { Colors, Spacing } from '@/constants/theme';
+import { listRoutines, type RoutineSummary } from '@/database/routine-repository';
 
 export default function HomeScreen() {
+  const db = useSQLiteContext();
+  const [routines, setRoutines] = useState<RoutineSummary[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const requestId = useRef(0);
+
+  const loadRoutines = useCallback(async () => {
+    const request = ++requestId.current;
+    setError(null);
+    try {
+      const rows = await listRoutines(db);
+      if (request === requestId.current) {
+        setRoutines(rows);
+      }
+    } catch (err: unknown) {
+      if (request === requestId.current) {
+        setError(err instanceof Error ? err.message : 'Could not load routines.');
+      }
+    }
+  }, [db]);
+
+  useFocusEffect(
+    useCallback(() => {
+      void loadRoutines();
+      return () => {
+        requestId.current += 1;
+      };
+    }, [loadRoutines]),
+  );
+
   return (
     <Screen title="IronLog" description="Your training log, ready between sets.">
       <AppButton label="Start Workout" onPress={() => router.push('/workout')} />
 
       <ThemedText type="subtitle">Routines</ThemedText>
-      <Card>
-        <ThemedText>No routines saved yet.</ThemedText>
-        <ThemedText themeColor="textSecondary">
-          Routine creation arrives in Milestone 5. Your saved shortcuts will appear here.
-        </ThemedText>
-      </Card>
+      {routines === null ? (
+        error ? (
+          <Card>
+            <ThemedText themeColor="danger" accessibilityRole="alert">
+              {error}
+            </ThemedText>
+            <AppButton
+              label="Try again"
+              variant="secondary"
+              onPress={() => void loadRoutines()}
+            />
+          </Card>
+        ) : (
+          <View style={styles.centered}>
+            <ActivityIndicator color={Colors.dark.accent} />
+          </View>
+        )
+      ) : routines.length === 0 ? (
+        <Card>
+          <ThemedText>No routines saved yet.</ThemedText>
+        </Card>
+      ) : (
+        routines.map((routine) => (
+          <Card key={routine.id}>
+            <ThemedText style={styles.rowName}>{routine.name}</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              {countText(routine.exerciseCount, 'exercise')} ·{' '}
+              {countText(routine.totalSets, 'set')}
+            </ThemedText>
+          </Card>
+        ))
+      )}
 
       <ThemedText type="subtitle">Recent training</ThemedText>
       <Card>
@@ -29,3 +89,17 @@ export default function HomeScreen() {
     </Screen>
   );
 }
+
+function countText(count: number, unit: string) {
+  return `${count} ${unit}${count === 1 ? '' : 's'}`;
+}
+
+const styles = StyleSheet.create({
+  centered: {
+    alignItems: 'center',
+    paddingVertical: Spacing.four,
+  },
+  rowName: {
+    fontWeight: 600,
+  },
+});
