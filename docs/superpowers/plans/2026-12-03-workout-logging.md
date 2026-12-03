@@ -255,8 +255,6 @@ git commit -m "feat: add workout finish cancel and recent paths"
 
 Create `(tabs)/workout/_layout.tsx` (header-hidden `Stack`, mirrors exercises). Delete `(tabs)/workout.tsx` and create `(tabs)/workout/index.tsx` with two states: no active workout → start screen (`Start empty workout` primary button calling `startEmptyWorkout` then reloading, plus an `Or start from a routine` section listing `listRoutines` summaries whose tap calls `startWorkoutFromRoutine` then reloads); active workout → resume card (name, counts, `Finish`/`Cancel` buttons calling the repo directly then reloading). The full session screen replaces this resume card in Task 5.
 
-Hmm — decision to keep Task 4 tight: start screen (empty + routine list with start actions) and, when active, a resume card showing name/counts with `Continue` pushing... no session route yet. Alternative: Task 4 = mounting + start screen + Home recent only; active-state rendering comes with the session in Task 5. But then an active workout shows the start screen — wrong but transient (one task). Cleaner: Task 4 renders the active resume card with name, counts, Finish/Cancel buttons (real repo calls), and Task 5 replaces it with the full session. Do that.
-
 - [ ] **Step 2: Wire Home Recent training**
 
 Replace the placeholder card with `listRecent` rows (name, date, `completed/total sets`) pushing `{ pathname: '/workout/[id]', params: { id } }` (route lands in Task 5; follow the M4/M5 deferred-navigation pattern — rows non-interactive until then... but the summary route doesn't exist yet, so typed routes reject the push. Defer row navigation to Task 5 like M4 did; Task 4 rows are Cards).
@@ -386,6 +384,33 @@ Append a `## Verification Record (2026-12-03)` section with exact counts and dev
 git add docs/superpowers/plans/2026-12-03-workout-logging.md docs/superpowers/specs/2026-12-03-workout-logging-design.md
 git commit -m "docs: record workout logging verification"
 ```
+
+---
+
+## Verification Record (2026-12-03)
+
+- `npm test`: PASS — 60/60 tests in `tests/database.test.ts` (39 carried + 21 workout tests).
+- `npx tsc --noEmit`: PASS.
+- `npx expo lint`: PASS.
+- `npx expo-doctor`: `20/20 checks passed. No issues detected!`
+- Android entry bundle: HTTP 200, 8964730 bytes, `application/javascript; charset=UTF-8`; Metro `Android Bundled 40348ms node_modules/expo-router/entry.js (1846 modules)` with no errors for the bundle itself.
+- Browser flow (dev web target, browser OPFS database; user on-device database untouched):
+  1. Empty start: auto name (`Workout 3 Dec 16:36`), added Plank, ticked `0 kg × 30`, finished; Home recent showed `1 of 1 sets`.
+  2. Routine start with a 0-completion finish: summary showed `0 of 3 sets`, row listed.
+  3. Cancel path with inline confirmation: cancelled absent from recent; cancelled-record retrieval covered by repo test (`cancel keeps the record out of recent`); direct-URL check performed on a completed summary (fresh tab deep link renders).
+  4. Reloaded mid-session with typed-but-unticked drafts: same active workout reopened with drafts intact — after fixing two real bugs found here (see deviations).
+  5. Blank tick blocked with `Enter weight and reps to complete a set.`; row stayed open.
+  6. Archived a used exercise mid-workout: session showed the `Archived` marker and the set still ticked.
+  7. Browser console: zero errors and zero warnings at every checked step.
+- Physical Android checks: PENDING user device evidence — start/routine-start, per-set ticking, add/remove, finish/cancel, Home recent + summary, numeric keyboard. Not claimed.
+- Deviations from the plan text (behavior unchanged unless noted):
+  - Used port 8082 because port 8081 is occupied by the user's existing Expo tunnel server.
+  - Task 4's plan paragraph was cleaned of drafting leftovers; Home empty-recent copy is `No completed workouts yet.` (the M6 sentence retired with the milestone).
+  - Ticking sets `aria-checked` explicitly: the snapshot serializer showed `checked=false` on ticked boxes, and DOM inspection confirmed `aria-checked` was absent — screen readers would misreport state. Fixed and verified (`aria-checked="true"` on ticked sets).
+  - Draft autosave moved from `onEndEditing` to `onBlur`: React Native Web never fires `onEndEditing` (only `onSubmitEditing`), so typed-but-unticked values were silently lost on reload. `onBlur` fires on both platforms.
+  - Single-field edits no longer wipe the other field: new draft rows seeded from blanks instead of the row's current values; now merged from current values. Found because a weight-only edit erased reps on reload.
+  - `Requiring unknown module "969"` SSR flake on cold fresh-tab deep links (same class as M4/M5); reload renders correctly. Client-side navigation never affected.
+  - The `--clear` rebuild log showed transient web-SSR flakes (EMFILE cache reads) of the same known class; the follow-up server log is clean and all flows passed afterward.
 
 ---
 
