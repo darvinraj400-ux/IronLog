@@ -263,6 +263,7 @@ export async function startWorkoutFromRoutine(
   }
   await assertNoActiveWorkout(db);
   const equipment = new Map<string, string>();
+  const lastByExercise = new Map<string, { weight: number; reps: number }[]>();
   if (routine.entries.length > 0) {
     const ids = [...new Set(routine.entries.map((entry) => entry.exerciseId))];
     const placeholders = ids.map(() => '?').join(', ');
@@ -272,6 +273,36 @@ export async function startWorkoutFromRoutine(
     );
     for (const row of rows) {
       equipment.set(row.id, row.equipment);
+    }
+    const history = await db.getAllAsync<{
+      exercise_id: string;
+      workout_id: string;
+      weight_kg: number;
+      reps: number;
+    }>(
+      `SELECT we.exercise_id, we.workout_id, s.weight_kg, s.reps
+       FROM workout_sets s
+       JOIN workout_exercises we ON we.id = s.workout_exercise_id
+       JOIN workouts w ON w.id = we.workout_id
+       WHERE we.exercise_id IN (${placeholders}) AND w.status = 'completed'
+         AND s.is_completed = 1 AND s.weight_kg IS NOT NULL AND s.reps IS NOT NULL
+       ORDER BY w.completed_at DESC, w.rowid DESC, s.position ASC`,
+      ids,
+    );
+    const latestWorkout = new Map<string, string>();
+    for (const row of history) {
+      const first = latestWorkout.get(row.exercise_id);
+      if (first === undefined) {
+        latestWorkout.set(row.exercise_id, row.workout_id);
+      } else if (first !== row.workout_id) {
+        continue;
+      }
+      let list = lastByExercise.get(row.exercise_id);
+      if (!list) {
+        list = [];
+        lastByExercise.set(row.exercise_id, list);
+      }
+      list.push({ weight: row.weight_kg, reps: row.reps });
     }
   }
   const now = new Date().toISOString();
@@ -297,10 +328,14 @@ export async function startWorkoutFromRoutine(
       if (!workoutExercise) {
         throw new Error('Could not start the workout.');
       }
-      const reps = entry.targetRepsMin ?? entry.targetRepsMax;
-      const weight =
-        entry.targetWeightKg ?? (equipment.get(entry.exerciseId) === 'Bodyweight' ? 0 : null);
+      const history = lastByExercise.get(entry.exerciseId) ?? [];
       for (let setPosition = 0; setPosition < entry.targetSets; setPosition += 1) {
+        const previous = history[Math.min(setPosition, Math.max(0, history.length - 1))];
+        const reps = previous?.reps ?? entry.targetRepsMin ?? entry.targetRepsMax;
+        const weight =
+          previous?.weight ??
+          entry.targetWeightKg ??
+          (equipment.get(entry.exerciseId) === 'Bodyweight' ? 0 : null);
         await db.runAsync(
           `INSERT INTO workout_sets (id, workout_exercise_id, position, weight_kg, reps, set_type, is_completed, created_at)
            VALUES (lower(hex(randomblob(16))), ?, ?, ?, ?, 'working', 0, ?)`,

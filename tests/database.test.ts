@@ -1222,6 +1222,117 @@ test('volume trend is oldest-first', async (t) => {
   assert.equal(trend[1]?.volume, 500);
 });
 
+async function finishWorkoutWithSets(
+  db: SQLiteDatabase,
+  exerciseId: string,
+  sets: Array<{ weight: number | null; reps: number | null }>,
+): Promise<void> {
+  const routine = await createRoutine(db, {
+    name: 'History Builder',
+    description: null,
+    entries: sets.map(() => ({ exerciseId, targetSets: 1 })),
+  });
+  const workout = await startWorkoutFromRoutine(db, routine.id);
+  for (const [index, set] of (workout.exercises[0]?.sets ?? []).entries()) {
+    const values = sets[index];
+    if (values) {
+      await completeSet(db, set.id, { weightKg: values.weight, reps: values.reps });
+    }
+  }
+  await finishWorkout(db, workout.id);
+}
+
+test('prefill prefers last actuals over targets', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+  await finishWorkoutWithSets(db, exercise.id, [{ weight: 82.5, reps: 5 }]);
+
+  const routine = await createRoutine(db, {
+    name: 'New Cycle',
+    description: null,
+    entries: [{ exerciseId: exercise.id, targetSets: 1, targetWeightKg: 80, targetRepsMin: 6, targetRepsMax: 8 }],
+  });
+  const workout = await startWorkoutFromRoutine(db, routine.id);
+
+  assert.equal(workout.exercises[0]?.sets[0]?.weightKg, 82.5);
+  assert.equal(workout.exercises[0]?.sets[0]?.reps, 5);
+  assert.equal(workout.exercises[0]?.sets[0]?.isCompleted, false);
+});
+
+test('prefill maps positionally with fallback', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+  const historyRoutine = await createRoutine(db, {
+    name: 'History Builder',
+    description: null,
+    entries: [{ exerciseId: exercise.id, targetSets: 2 }],
+  });
+  const historyWorkout = await startWorkoutFromRoutine(db, historyRoutine.id);
+  await completeSet(db, historyWorkout.exercises[0]?.sets[0]?.id ?? '', { weightKg: 70, reps: 8 });
+  await completeSet(db, historyWorkout.exercises[0]?.sets[1]?.id ?? '', { weightKg: 72, reps: 6 });
+  await finishWorkout(db, historyWorkout.id);
+
+  const routine = await createRoutine(db, {
+    name: 'Three Set Day',
+    description: null,
+    entries: [{ exerciseId: exercise.id, targetSets: 3 }],
+  });
+  const workout = await startWorkoutFromRoutine(db, routine.id);
+  const sets = workout.exercises[0]?.sets ?? [];
+
+  assert.equal(sets.length, 3);
+  assert.deepEqual(
+    sets.map((set) => [set.weightKg, set.reps]),
+    [
+      [70, 8],
+      [72, 6],
+      [72, 6],
+    ],
+  );
+});
+
+test('prefill falls back to targets without history', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+  const routine = await createRoutine(db, {
+    name: 'Fresh Start',
+    description: null,
+    entries: [{ exerciseId: exercise.id, targetSets: 2, targetWeightKg: 90, targetRepsMin: 10, restSeconds: 120 }],
+  });
+
+  const workout = await startWorkoutFromRoutine(db, routine.id);
+
+  assert.ok(
+    workout.exercises[0]?.sets.every((set) => set.weightKg === 90 && set.reps === 10),
+  );
+  assert.equal(workout.exercises[0]?.sets.length, 2);
+});
+
+test('bodyweight prefill still applies', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, {
+    ...customInput('Bodyweight Fresh'),
+    equipment: 'Bodyweight',
+  });
+  const routine = await createRoutine(db, routineInput('Bodyweight Fresh Day', [exercise.id]));
+
+  const workout = await startWorkoutFromRoutine(db, routine.id);
+
+  assert.ok(workout.exercises[0]?.sets.every((set) => set.weightKg === 0 && set.reps === null));
+});
+
 test('draft values save without completing', async (t) => {
   const { db, sqlite } = createTestDatabase();
   t.after(() => sqlite.close());
