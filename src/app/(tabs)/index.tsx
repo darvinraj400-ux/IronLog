@@ -9,35 +9,38 @@ import { Card } from '@/components/ui/card';
 import { Screen } from '@/components/ui/screen';
 import { Colors, Spacing } from '@/constants/theme';
 import { listRoutines, type RoutineSummary } from '@/database/routine-repository';
+import { listRecent, type WorkoutSummary } from '@/database/workout-repository';
 
 export default function HomeScreen() {
   const db = useSQLiteContext();
   const [routines, setRoutines] = useState<RoutineSummary[] | null>(null);
+  const [recent, setRecent] = useState<WorkoutSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const requestId = useRef(0);
 
-  const loadRoutines = useCallback(async () => {
+  const loadHome = useCallback(async () => {
     const request = ++requestId.current;
     setError(null);
     try {
-      const rows = await listRoutines(db);
+      const [routineRows, recentRows] = await Promise.all([listRoutines(db), listRecent(db)]);
       if (request === requestId.current) {
-        setRoutines(rows);
+        setRoutines(routineRows);
+        setRecent(recentRows);
       }
     } catch (err: unknown) {
       if (request === requestId.current) {
-        setError(err instanceof Error ? err.message : 'Could not load routines.');
+        setError(err instanceof Error ? err.message : 'Could not load the home screen.');
       }
     }
   }, [db]);
 
   useFocusEffect(
     useCallback(() => {
-      void loadRoutines();
+      void loadHome();
       return () => {
         requestId.current += 1;
       };
-    }, [loadRoutines]),
+    }, [loadHome]),
   );
 
   return (
@@ -55,7 +58,7 @@ export default function HomeScreen() {
             <AppButton
               label="Try again"
               variant="secondary"
-              onPress={() => void loadRoutines()}
+              onPress={() => void loadHome()}
             />
           </Card>
         ) : (
@@ -73,7 +76,7 @@ export default function HomeScreen() {
               <AppButton
                 label="Try again"
                 variant="secondary"
-                onPress={() => void loadRoutines()}
+                onPress={() => void loadHome()}
               />
             </Card>
           ) : null}
@@ -105,19 +108,36 @@ export default function HomeScreen() {
       )}
 
       <ThemedText type="subtitle">Recent training</ThemedText>
-      <Card>
-        <ThemedText>No completed workouts to review.</ThemedText>
-        <ThemedText themeColor="textSecondary">
-          Workout logging arrives in Milestone 6. Real sessions and training summaries will appear
-          here after they are saved on your device.
-        </ThemedText>
-      </Card>
+      {recent === null ? (
+        <View style={styles.centered}>
+          <ActivityIndicator color={Colors.dark.accent} />
+        </View>
+      ) : recent.length === 0 ? (
+        <Card>
+          <ThemedText>No completed workouts yet.</ThemedText>
+        </Card>
+      ) : (
+        recent.map((workout) => (
+          <Card key={workout.id}>
+            <ThemedText style={styles.rowName}>{workout.name}</ThemedText>
+            <ThemedText type="small" themeColor="textSecondary">
+              {formatDate(workout.completedAt)} · {workout.completedSets}/{workout.totalSets}{' '}
+              sets
+            </ThemedText>
+          </Card>
+        ))
+      )}
     </Screen>
   );
 }
 
 function countText(count: number, unit: string) {
   return `${count} ${unit}${count === 1 ? '' : 's'}`;
+}
+
+function formatDate(value: string | null) {
+  if (!value) return '';
+  return new Date(value).toLocaleDateString();
 }
 
 const styles = StyleSheet.create({
