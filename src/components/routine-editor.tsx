@@ -327,17 +327,17 @@ export function RoutineEditor({
           <View style={styles.rowButtons}>
             <RowButton
               label="Up"
-              disabled={saving || index === 0}
+              disabled={saving || entry.exerciseArchived || index === 0}
               onPress={() => moveEntry(entry.key, -1)}
             />
             <RowButton
               label="Down"
-              disabled={saving || index === entries.length - 1}
+              disabled={saving || entry.exerciseArchived || index === entries.length - 1}
               onPress={() => moveEntry(entry.key, 1)}
             />
             <RowButton
               label="Duplicate"
-              disabled={saving}
+              disabled={saving || entry.exerciseArchived}
               onPress={() => duplicateEntry(entry.key)}
             />
             <RowButton
