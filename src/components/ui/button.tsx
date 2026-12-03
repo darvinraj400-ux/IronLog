@@ -7,14 +7,24 @@ import {
 } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
-import { Colors, Spacing } from '@/constants/theme';
+import { Colors, Spacing, type ThemeColor } from '@/constants/theme';
 
 type AppButtonProps = Omit<PressableProps, 'children' | 'style'> & {
   label: string;
+  variant?: 'primary' | 'secondary' | 'danger';
   style?: StyleProp<ViewStyle>;
 };
 
-export function AppButton({ label, disabled, style, ...props }: AppButtonProps) {
+export function AppButton({
+  label,
+  variant = 'primary',
+  disabled,
+  style,
+  ...props
+}: AppButtonProps) {
+  const labelColor: ThemeColor =
+    variant === 'primary' ? 'accentText' : variant === 'danger' ? 'danger' : 'text';
+
   return (
     <Pressable
       {...props}
@@ -22,11 +32,12 @@ export function AppButton({ label, disabled, style, ...props }: AppButtonProps) 
       disabled={disabled}
       style={({ pressed }) => [
         styles.button,
+        styles[variant],
         style,
         pressed && styles.pressed,
         disabled && styles.disabled,
       ]}>
-      <ThemedText themeColor="accentText" style={styles.label}>
+      <ThemedText themeColor={labelColor} style={styles.label}>
         {label}
       </ThemedText>
     </Pressable>
@@ -36,12 +47,22 @@ export function AppButton({ label, disabled, style, ...props }: AppButtonProps) 
 const styles = StyleSheet.create({
   button: {
     alignItems: 'center',
-    backgroundColor: Colors.dark.accent,
     borderRadius: Spacing.three,
     justifyContent: 'center',
     minHeight: 52,
     paddingHorizontal: Spacing.four,
     paddingVertical: Spacing.two,
+  },
+  primary: {
+    backgroundColor: Colors.dark.accent,
+  },
+  secondary: {
+    borderColor: Colors.dark.border,
+    borderWidth: 1,
+  },
+  danger: {
+    borderColor: Colors.dark.danger,
+    borderWidth: 1,
   },
   disabled: {
     opacity: 0.45,

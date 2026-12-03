@@ -13,7 +13,10 @@ type ScreenProps = PropsWithChildren<{
 export function Screen({ title, description, children }: ScreenProps) {
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
-      <ScrollView style={styles.scrollView} contentContainerStyle={styles.content}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        style={styles.scrollView}
+        contentContainerStyle={styles.content}>
         <ThemedText type="title">{title}</ThemedText>
         {description ? <ThemedText themeColor="textSecondary">{description}</ThemedText> : null}
         {children}
