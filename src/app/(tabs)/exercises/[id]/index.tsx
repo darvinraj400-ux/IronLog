@@ -6,6 +6,7 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { ThemedText } from '@/components/themed-text';
 import { AppButton } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { ExerciseProgress } from '@/components/exercise-progress';
 import { Screen } from '@/components/ui/screen';
 import { Colors, Spacing } from '@/constants/theme';
 import {
@@ -109,6 +110,8 @@ export default function ExerciseDetailScreen() {
         <DetailRow label="Movement pattern" value={exercise.movementPattern} />
         <DetailRow label="Description" value={exercise.description ?? 'No description.'} />
       </Card>
+
+      <ExerciseProgress exerciseId={exercise.id} />
 
       {error ? (
         <ThemedText themeColor="danger" accessibilityRole="alert">
