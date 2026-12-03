@@ -61,9 +61,9 @@ function DatabaseLoadingScreen() {
 function DatabaseErrorScreen({ error, onRetry }: { error: Error; onRetry: () => void }) {
   return (
     <View style={styles.centered}>
-      <ThemedText type="title">Storage error</ThemedText>
+      <ThemedText type="title">Startup error</ThemedText>
       <ThemedText themeColor="textSecondary" style={styles.message}>
-        IronLog could not open its local workout database. Your existing data has not been deleted.
+        IronLog could not finish starting. Your existing data has not been deleted.
       </ThemedText>
       <ThemedText type="code" themeColor="textSecondary" style={styles.message}>
         {error.message}

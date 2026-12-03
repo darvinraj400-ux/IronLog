@@ -4,6 +4,12 @@ import { migrateDatabase } from './migrations';
 import { seedExercises } from './seed-exercises';
 
 export async function initializeDatabase(db: SQLiteDatabase): Promise<void> {
-  await migrateDatabase(db);
-  await seedExercises(db);
+  try {
+    await migrateDatabase(db);
+    await seedExercises(db);
+  } catch (error) {
+    // Expo's provider does not close a database whose onInit rejects.
+    await db.closeAsync().catch(() => {});
+    throw error;
+  }
 }

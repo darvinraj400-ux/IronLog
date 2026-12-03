@@ -56,26 +56,28 @@ Mocks would not prove SQL constraints, migration rollback, or seed behaviour. No
 - A partial unique index on `workouts(status) WHERE status = 'active'` permits only one active session.
 - `workout_exercises`: cascade from workout, restrict exercise deletion, unique workout position.
 - `workout_sets`: cascade from workout exercise, unique set position; `working` or `warmup`; nonnegative weight when present; positive reps when present; RPE 1–10 when present; completed sets require both weight and reps. In-progress sets may keep both null.
+- SQLite affinity does not reject text or fractional values in `INTEGER` columns; workout repositories must validate numeric and integer values before writing.
 - Indexes cover completed-workout chronology and exercise-specific progress lookups. Foreign-key relationships and parent/position uniqueness provide the other primary lookup indexes.
 
 Archiving is the supported way to hide exercises. `ON DELETE RESTRICT` protects historical workout exercises. Routine deletion does not alter copied workout records.
 
 ## Initialization and errors
 
-`initializeDatabase(db)` applies connection pragmas, migrates, then seeds. A small `DatabaseProvider` wraps the stable Expo provider and exposes a loading screen while initialization is pending and a storage-error screen with Try Again on failure. Retrying remounts the provider; it never deletes or recreates the database intentionally.
+`initializeDatabase(db)` applies connection pragmas, migrates, then seeds. A small `DatabaseProvider` wraps the stable Expo provider and exposes a loading screen while initialization is pending and a startup-error screen with Try Again on failure. Retrying remounts the provider; it never deletes or recreates the database intentionally.
 
-The web target uses Expo's documented Metro `wasm` asset and COOP/COEP middleware configuration. No native directories are generated.
+The web target uses Expo's documented Metro `wasm` asset and COOP/COEP middleware configuration. The dev server sends `Cross-Origin-Embedder-Policy: credentialless` and `Cross-Origin-Opener-Policy: same-origin`; production web hosting must send the same headers or the deployed build cannot use SQLite. No native directories are generated.
 
 ## Testing strategy
 
-`npm test` runs `node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/database.test.mts`. The root package stays CommonJS for Expo tooling; only Node's module-typeless performance warning is suppressed, while all other warnings remain visible. A small adapter exposes the async Expo methods used by production modules while delegating to an in-memory `DatabaseSync`. Tests therefore execute actual production migrations, seeds, repositories, constraints, and transactions against SQLite rather than mocks.
+`npm test` runs `node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/database.test.ts`. The root package stays CommonJS for Expo tooling; only Node's module-typeless performance warning is suppressed, while all other warnings remain visible. The test file is included in TypeScript and ESLint checks. A small adapter exposes the async Expo methods used by production modules while delegating to an in-memory `DatabaseSync`. Tests therefore execute actual production migrations, seeds, repositories, constraints, and transactions against SQLite rather than mocks.
 
 Coverage includes:
 
 - Empty migration to version 1 and all six tables.
 - Rejection of a newer schema without changes.
 - Rollback on a mid-migration failure while preserving pre-existing rows.
-- One-active-workout and chronological/status constraints.
+- One-active-workout, workout status/chronology, and set constraints.
+- Routine `SET NULL`, workout cascade deletion, and historical exercise deletion restriction.
 - Completed-set validation, negative weight, invalid reps/RPE, and nullable in-progress sets.
 - Historical exercise deletion restriction.
 - Seeding twice without duplicates.

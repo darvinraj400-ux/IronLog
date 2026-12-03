@@ -71,7 +71,10 @@ function normalizeInput(input: CustomExerciseInput) {
 }
 
 function rethrowRepositoryError(error: unknown): never {
-  if (error instanceof Error && error.message.includes('UNIQUE constraint failed')) {
+  if (
+    error instanceof Error &&
+    error.message.includes('UNIQUE constraint failed: exercises.name')
+  ) {
     throw new Error('An exercise with this name already exists.');
   }
   throw error;
@@ -134,9 +137,10 @@ export async function updateCustomExercise(
 }
 
 export async function archiveExercise(db: SQLiteDatabase, id: string): Promise<void> {
+  const now = new Date().toISOString();
   const result = await db.runAsync(
-    'UPDATE exercises SET archived_at = ? WHERE id = ? AND archived_at IS NULL',
-    [new Date().toISOString(), id],
+    'UPDATE exercises SET archived_at = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL',
+    [now, now, id],
   );
   if (result.changes !== 1) {
     throw new Error('Exercise not found or already archived.');

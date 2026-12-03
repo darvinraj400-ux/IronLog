@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import assert from 'node:assert/strict';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { test } from 'node:test';
@@ -63,13 +64,18 @@ function insertWorkout(
   sqlite: DatabaseSync,
   id: string,
   status: 'active' | 'completed' | 'cancelled',
+  overrides: { startedAt?: string; completedAt?: string | null } = {},
 ) {
+  const startedAt = overrides.startedAt ?? NOW;
+  const defaultCompletedAt = status === 'completed' ? LATER : null;
+  const completedAt =
+    overrides.completedAt === undefined ? defaultCompletedAt : overrides.completedAt;
   sqlite
     .prepare(
       `INSERT INTO workouts (id, routine_id, name, started_at, completed_at, status, notes)
        VALUES (?, NULL, ?, ?, ?, ?, NULL)`,
     )
-    .run(id, id, NOW, status === 'completed' ? LATER : null, status);
+    .run(id, id, startedAt, completedAt, status);
 }
 
 function insertWorkoutExercise(sqlite: DatabaseSync, exerciseId = 'ex_test') {
@@ -186,6 +192,36 @@ test('only one active workout is allowed', async (t) => {
   assert.equal(active.count, 1);
 });
 
+test('workout lifecycle constraints reject invalid status and timestamps', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+
+  assert.throws(
+    () => insertWorkout(sqlite, 'completed_without_time', 'completed', { completedAt: null }),
+    /CHECK constraint/,
+  );
+  assert.throws(
+    () => insertWorkout(sqlite, 'active_with_time', 'active', { completedAt: LATER }),
+    /CHECK constraint/,
+  );
+  assert.throws(
+    () =>
+      insertWorkout(sqlite, 'completed_before_start', 'completed', {
+        startedAt: LATER,
+        completedAt: NOW,
+      }),
+    /CHECK constraint/,
+  );
+
+  insertWorkout(sqlite, 'cancelled_open', 'cancelled', { completedAt: null });
+  insertWorkout(sqlite, 'cancelled_closed', 'cancelled', { completedAt: LATER });
+  const cancelled = sqlite
+    .prepare("SELECT COUNT(*) AS count FROM workouts WHERE status = 'cancelled'")
+    .get() as { count: number };
+  assert.equal(cancelled.count, 2);
+});
+
 test('set constraints allow drafts but reject invalid completed values', async (t) => {
   const { db, sqlite } = createTestDatabase();
   t.after(() => sqlite.close());
@@ -225,6 +261,56 @@ test('foreign keys preserve referenced exercises but allow unreferenced deletion
   insertExercise(sqlite, 'ex_unreferenced');
   const result = sqlite.prepare("DELETE FROM exercises WHERE id = 'ex_unreferenced'").run();
   assert.equal(result.changes, 1);
+});
+
+test('routine deletion nulls workout references and workout deletion cascades', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  insertExercise(sqlite, 'ex_test');
+  sqlite
+    .prepare(
+      `INSERT INTO routines (id, name, description, created_at, updated_at)
+       VALUES ('routine_test', 'Test Routine', NULL, ?, ?)`,
+    )
+    .run(NOW, NOW);
+  sqlite
+    .prepare(
+      `INSERT INTO routine_exercises (
+        id, routine_id, exercise_id, position, target_sets
+      ) VALUES ('re_test', 'routine_test', 'ex_test', 0, 3)`,
+    )
+    .run();
+  sqlite
+    .prepare(
+      `INSERT INTO workouts (id, routine_id, name, started_at, completed_at, status, notes)
+       VALUES ('workout_test', 'routine_test', 'Test Workout', ?, NULL, 'active', NULL)`,
+    )
+    .run(NOW);
+  insertWorkoutExercise(sqlite);
+  insertSet(sqlite, { id: 'set_test', position: 0, weight: 50, reps: 10 });
+
+  sqlite.prepare("DELETE FROM routines WHERE id = 'routine_test'").run();
+
+  const routineExercises = sqlite
+    .prepare('SELECT COUNT(*) AS count FROM routine_exercises')
+    .get() as { count: number };
+  const workout = sqlite
+    .prepare("SELECT routine_id FROM workouts WHERE id = 'workout_test'")
+    .get() as { routine_id: string | null };
+  assert.equal(routineExercises.count, 0);
+  assert.equal(workout.routine_id, null);
+
+  sqlite.prepare("DELETE FROM workouts WHERE id = 'workout_test'").run();
+
+  const workoutExercises = sqlite
+    .prepare('SELECT COUNT(*) AS count FROM workout_exercises')
+    .get() as { count: number };
+  const sets = sqlite.prepare('SELECT COUNT(*) AS count FROM workout_sets').get() as {
+    count: number;
+  };
+  assert.equal(workoutExercises.count, 0);
+  assert.equal(sets.count, 0);
 });
 
 function customInput(name = 'Custom Test Press'): CustomExerciseInput {

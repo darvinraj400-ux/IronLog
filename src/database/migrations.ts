@@ -1,7 +1,5 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-export const DATABASE_VERSION = 1;
-
 type Migration = {
   version: number;
   statements: readonly string[];
@@ -13,6 +11,7 @@ const migrations: readonly Migration[] = [
     statements: [
       `CREATE TABLE exercises (
         id TEXT PRIMARY KEY,
+        -- shortcut: SQLite NOCASE folds ASCII only; add a normalized key if Unicode names need case-insensitive uniqueness.
         name TEXT NOT NULL COLLATE NOCASE UNIQUE CHECK (length(trim(name)) > 0),
         muscle_group TEXT NOT NULL CHECK (length(trim(muscle_group)) > 0),
         equipment TEXT NOT NULL CHECK (length(trim(equipment)) > 0),
@@ -81,11 +80,15 @@ const migrations: readonly Migration[] = [
       `CREATE UNIQUE INDEX workouts_one_active
         ON workouts(status) WHERE status = 'active'`,
       `CREATE INDEX workouts_completed_at ON workouts(completed_at)`,
+      `CREATE INDEX workouts_routine_id ON workouts(routine_id)`,
+      `CREATE INDEX routine_exercises_exercise_id ON routine_exercises(exercise_id)`,
       `CREATE INDEX workout_exercises_exercise_id ON workout_exercises(exercise_id)`,
       `CREATE INDEX exercises_active_name ON exercises(archived_at, name)`,
     ],
   },
 ];
+
+export const DATABASE_VERSION = migrations[migrations.length - 1]?.version ?? 0;
 
 export async function migrateDatabase(db: SQLiteDatabase): Promise<void> {
   await db.execAsync('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');

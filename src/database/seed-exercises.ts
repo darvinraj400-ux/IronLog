@@ -37,6 +37,7 @@ export async function seedExercises(db: SQLiteDatabase): Promise<void> {
 
   await db.withTransactionAsync(async () => {
     for (const exercise of DEFAULT_EXERCISES) {
+      // shortcut: INSERT OR IGNORE silently skips any conflicting row; add conflict resolution and a post-seed ID check before changing the seed list.
       await db.runAsync(
         `INSERT OR IGNORE INTO exercises (
           id, name, muscle_group, equipment, movement_pattern, description,
