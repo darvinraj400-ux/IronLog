@@ -58,9 +58,11 @@ stays quick to enter.
 Home keeps its Routines section (the placeholder already promises routines
 there) backed by a nested Expo Router stack: list rows and New routine push
 `/routines/[id]`, `/routines/new`, `/routines/[id]/edit`. The five-tab bar
-is unchanged. Rejected: a sixth Routines tab (crowds the Android tab bar,
-contradicts the Home placeholder) and modal-only editing (worse deep links
-and back behavior, same argument as M4).
+is unchanged. Routines screens render above the tab bar (root-Stack
+siblings of the tab group), so the tabs hide on detail/new/edit — accepted
+as standard drill-in behavior. Rejected: a sixth Routines tab (crowds the
+Android tab bar, contradicts the Home placeholder) and modal-only editing
+(worse deep links and back behavior, same argument as M4).
 
 ### Picker: inline search section in the editor — selected
 

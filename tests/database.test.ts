@@ -817,3 +817,67 @@ test('rep minimum above maximum is rejected', async (t) => {
   );
   assert.equal((await listRoutines(db)).length, 0);
 });
+
+test('fractional target sets are rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+
+  await assert.rejects(
+    createRoutine(db, {
+      name: 'Fractional',
+      entries: [{ exerciseId: exercise.id, targetSets: 2.5 }],
+    }),
+    /whole number/,
+  );
+  assert.equal((await listRoutines(db)).length, 0);
+});
+
+test('zero minimum reps are rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+
+  await assert.rejects(
+    createRoutine(db, {
+      name: 'Zero Reps',
+      entries: [{ exerciseId: exercise.id, targetSets: 3, targetRepsMin: 0 }],
+    }),
+    /whole numbers of at least 1/,
+  );
+  assert.equal((await listRoutines(db)).length, 0);
+});
+
+test('negative target weight is rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+
+  await assert.rejects(
+    createRoutine(db, {
+      name: 'Negative Weight',
+      entries: [{ exerciseId: exercise.id, targetSets: 3, targetWeightKg: -20 }],
+    }),
+    /valid numbers/,
+  );
+  assert.equal((await listRoutines(db)).length, 0);
+});
+
+test('unknown exercises are rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+
+  await assert.rejects(
+    createRoutine(db, routineInput('Ghost Exercise', ['missing'])),
+    /Exercise not found/,
+  );
+  assert.equal((await listRoutines(db)).length, 0);
+});

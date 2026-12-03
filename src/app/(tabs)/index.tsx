@@ -63,29 +63,45 @@ export default function HomeScreen() {
             <ActivityIndicator color={Colors.dark.accent} />
           </View>
         )
-      ) : routines.length === 0 ? (
-        <Card>
-          <ThemedText>No routines saved yet.</ThemedText>
-        </Card>
       ) : (
-        routines.map((routine) => (
-          <Pressable
-            key={routine.id}
-            accessibilityRole="button"
-            accessibilityLabel={`${routine.name}, ${countText(routine.exerciseCount, 'exercise')}, ${countText(routine.totalSets, 'set')}`}
-            onPress={() =>
-              router.push({ pathname: '/routines/[id]', params: { id: routine.id } })
-            }
-            style={({ pressed }) => pressed && styles.pressed}>
+        <>
+          {error ? (
             <Card>
-              <ThemedText style={styles.rowName}>{routine.name}</ThemedText>
-              <ThemedText type="small" themeColor="textSecondary">
-                {countText(routine.exerciseCount, 'exercise')} ·{' '}
-                {countText(routine.totalSets, 'set')}
+              <ThemedText themeColor="danger" accessibilityRole="alert">
+                {error}
               </ThemedText>
+              <AppButton
+                label="Try again"
+                variant="secondary"
+                onPress={() => void loadRoutines()}
+              />
             </Card>
-          </Pressable>
-        ))
+          ) : null}
+          {routines.length === 0 ? (
+            <Card>
+              <ThemedText>No routines saved yet.</ThemedText>
+            </Card>
+          ) : (
+            routines.map((routine) => (
+              <Pressable
+                key={routine.id}
+                accessibilityRole="button"
+                accessibilityLabel={`${routine.name}, ${countText(routine.exerciseCount, 'exercise')}, ${countText(routine.totalSets, 'set')}`}
+                onPress={() =>
+                  router.push({ pathname: '/routines/[id]', params: { id: routine.id } })
+                }
+                style={({ pressed }) => pressed && styles.pressed}>
+                <Card>
+                  <ThemedText style={styles.rowName}>{routine.name}</ThemedText>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    {countText(routine.exerciseCount, 'exercise')} ·{' '}
+                    {countText(routine.totalSets, 'set')}
+                  </ThemedText>
+                </Card>
+              </Pressable>
+            ))
+          )}
+        </>
       )}
 
       <ThemedText type="subtitle">Recent training</ThemedText>

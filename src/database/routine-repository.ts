@@ -112,6 +112,24 @@ function normalizeInput(input: RoutineInput) {
       }
       if (
         entry.targetRepsMin != null &&
+        (!Number.isInteger(entry.targetRepsMin) || entry.targetRepsMin < 1)
+      ) {
+        throw new Error('Reps must be whole numbers of at least 1.');
+      }
+      if (
+        entry.targetRepsMax != null &&
+        (!Number.isInteger(entry.targetRepsMax) || entry.targetRepsMax < 1)
+      ) {
+        throw new Error('Reps must be whole numbers of at least 1.');
+      }
+      if (entry.targetWeightKg != null && (!Number.isFinite(entry.targetWeightKg) || entry.targetWeightKg < 0)) {
+        throw new Error('Enter valid numbers for sets, reps, weight, and rest.');
+      }
+      if (entry.restSeconds != null && (!Number.isFinite(entry.restSeconds) || entry.restSeconds < 0)) {
+        throw new Error('Enter valid numbers for sets, reps, weight, and rest.');
+      }
+      if (
+        entry.targetRepsMin != null &&
         entry.targetRepsMax != null &&
         entry.targetRepsMin > entry.targetRepsMax
       ) {
@@ -128,6 +146,19 @@ function normalizeInput(input: RoutineInput) {
       };
     }),
   };
+}
+
+async function assertExercisesExist(db: SQLiteDatabase, exerciseIds: string[]): Promise<void> {
+  const unique = [...new Set(exerciseIds)];
+  if (unique.length === 0) return;
+  const placeholders = unique.map(() => '?').join(', ');
+  const rows = await db.getAllAsync<{ id: string }>(
+    `SELECT id FROM exercises WHERE id IN (${placeholders})`,
+    unique,
+  );
+  if (rows.length !== unique.length) {
+    throw new Error('Exercise not found.');
+  }
 }
 
 export async function listRoutines(db: SQLiteDatabase): Promise<RoutineSummary[]> {
@@ -187,6 +218,10 @@ export async function updateRoutine(
 ): Promise<void> {
   const values = normalizeInput(input);
   const now = new Date().toISOString();
+  await assertExercisesExist(
+    db,
+    values.entries.map((entry) => entry.exerciseId),
+  );
   await db.withTransactionAsync(async () => {
     const result = await db.runAsync(
       'UPDATE routines SET name = ?, description = ?, updated_at = ? WHERE id = ?',
@@ -231,6 +266,10 @@ export async function createRoutine(
 ): Promise<Routine> {
   const values = normalizeInput(input);
   const now = new Date().toISOString();
+  await assertExercisesExist(
+    db,
+    values.entries.map((entry) => entry.exerciseId),
+  );
   let routineId = '';
   await db.withTransactionAsync(async () => {
     const parent = await db.getFirstAsync<{ id: string }>(

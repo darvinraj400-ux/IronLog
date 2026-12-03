@@ -8,14 +8,14 @@ type AppTextInputProps = TextInputProps & {
   label?: string;
 };
 
-export function AppTextInput({ label, ...props }: AppTextInputProps) {
+export function AppTextInput({ label, style, ...props }: AppTextInputProps) {
   return (
     <View style={styles.container}>
       {label ? <ThemedText type="smallBold">{label}</ThemedText> : null}
       <TextInput
         accessibilityLabel={label}
         placeholderTextColor={Colors.dark.textSecondary}
-        style={[styles.input, props.style]}
+        style={[styles.input, style]}
         {...props}
       />
     </View>
