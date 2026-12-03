@@ -51,10 +51,13 @@ export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
     );
   }
 
-  function setDraft(setId: string, patch: Partial<Draft>) {
+  function updateDraft(set: WorkoutSet, patch: Partial<Draft>) {
     setDrafts((prev) => {
-      const existing = prev[setId] ?? { weight: '', reps: '' };
-      return { ...prev, [setId]: { ...existing, ...patch } };
+      const base = prev[set.id] ?? {
+        weight: set.weightKg?.toString() ?? '',
+        reps: set.reps?.toString() ?? '',
+      };
+      return { ...prev, [set.id]: { ...base, ...patch } };
     });
   }
 
@@ -84,6 +87,8 @@ export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
     return Number.isNaN(parsed) ? undefined : parsed;
   }
 
+  // onBlur, not onEndEditing: React Native Web never fires onEndEditing,
+  // so blur is the cross-platform save trigger.
   async function handleEndEditing(set: WorkoutSet) {
     const draft = draftFor(set);
     const weight = parseDraft(draft.weight);
@@ -179,8 +184,8 @@ export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
                       label={`Set ${index + 1} weight (kg)`}
                       placeholder="0"
                       value={draft.weight}
-                      onChangeText={(value) => setDraft(set.id, { weight: value })}
-                      onEndEditing={() => void handleEndEditing(set)}
+                      onChangeText={(value) => updateDraft(set, { weight: value })}
+                      onBlur={() => void handleEndEditing(set)}
                       keyboardType="numeric"
                       editable={!busy}
                     />
@@ -190,8 +195,8 @@ export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
                       label="Reps"
                       placeholder="0"
                       value={draft.reps}
-                      onChangeText={(value) => setDraft(set.id, { reps: value })}
-                      onEndEditing={() => void handleEndEditing(set)}
+                      onChangeText={(value) => updateDraft(set, { reps: value })}
+                      onBlur={() => void handleEndEditing(set)}
                       keyboardType="numeric"
                       editable={!busy}
                     />
