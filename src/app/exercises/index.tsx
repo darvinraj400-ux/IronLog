@@ -96,6 +96,8 @@ export default function ExercisesScreen() {
         onChange={setEquipment}
       />
 
+      <AppButton label="New exercise" onPress={() => router.push('/exercises/new')} />
+
       {error ? (
         <Card>
           <ThemedText themeColor="danger">{error}</ThemedText>

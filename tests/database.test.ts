@@ -373,6 +373,11 @@ test('repository updates custom exercises but rejects built-in edits', async (t)
   const updated = active.find((exercise) => exercise.id === created.id);
   assert.equal(updated?.name, 'Updated Test Press');
   assert.equal(updated?.description, 'Updated instructions');
+  await updateCustomExercise(db, created.id, customInput('Updated Test Press'));
+  await assert.rejects(
+    updateCustomExercise(db, created.id, customInput('bench press')),
+    /An exercise with this name already exists/,
+  );
   await assert.rejects(
     updateCustomExercise(db, 'ex_bench_press', customInput('Renamed Built-In')),
     /Custom exercise not found or already archived/,

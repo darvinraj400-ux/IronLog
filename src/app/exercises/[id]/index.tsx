@@ -110,32 +110,40 @@ export default function ExerciseDetailScreen() {
       {error ? <ThemedText themeColor="danger">{error}</ThemedText> : null}
 
       {exercise.isCustom ? (
-        confirmingArchive ? (
-          <Card>
-            <ThemedText type="subtitle">Archive this exercise?</ThemedText>
-            <ThemedText themeColor="textSecondary">
-              It will be hidden from your library. Past workout records are kept.
-            </ThemedText>
-            <AppButton
-              label="Cancel"
-              variant="secondary"
-              disabled={archiving}
-              onPress={() => setConfirmingArchive(false)}
-            />
-            <AppButton
-              label={archiving ? 'Archiving…' : 'Archive exercise'}
-              variant="danger"
-              disabled={archiving}
-              onPress={() => void handleArchive()}
-            />
-          </Card>
-        ) : (
+        <>
           <AppButton
-            label="Archive exercise"
-            variant="danger"
-            onPress={() => setConfirmingArchive(true)}
+            label="Edit exercise"
+            onPress={() =>
+              router.push({ pathname: '/exercises/[id]/edit', params: { id: exercise.id } })
+            }
           />
-        )
+          {confirmingArchive ? (
+            <Card>
+              <ThemedText type="subtitle">Archive this exercise?</ThemedText>
+              <ThemedText themeColor="textSecondary">
+                It will be hidden from your library. Past workout records are kept.
+              </ThemedText>
+              <AppButton
+                label="Cancel"
+                variant="secondary"
+                disabled={archiving}
+                onPress={() => setConfirmingArchive(false)}
+              />
+              <AppButton
+                label={archiving ? 'Archiving…' : 'Archive exercise'}
+                variant="danger"
+                disabled={archiving}
+                onPress={() => void handleArchive()}
+              />
+            </Card>
+          ) : (
+            <AppButton
+              label="Archive exercise"
+              variant="danger"
+              onPress={() => setConfirmingArchive(true)}
+            />
+          )}
+        </>
       ) : null}
     </Screen>
   );

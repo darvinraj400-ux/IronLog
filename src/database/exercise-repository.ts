@@ -80,6 +80,20 @@ function rethrowRepositoryError(error: unknown): never {
   throw error;
 }
 
+async function assertNameAvailable(
+  db: SQLiteDatabase,
+  name: string,
+  excludeId?: string,
+): Promise<void> {
+  const existing = await db.getFirstAsync<{ id: string }>(
+    'SELECT id FROM exercises WHERE name = ? AND id != ?',
+    [name, excludeId ?? ''],
+  );
+  if (existing) {
+    throw new Error('An exercise with this name already exists.');
+  }
+}
+
 export async function listActiveExercises(db: SQLiteDatabase): Promise<Exercise[]> {
   const rows = await db.getAllAsync<ExerciseRow>(
     `SELECT ${EXERCISE_COLUMNS} FROM exercises
@@ -109,6 +123,7 @@ export async function createCustomExercise(
   const now = new Date().toISOString();
 
   try {
+    await assertNameAvailable(db, values.name);
     const row = await db.getFirstAsync<ExerciseRow>(
       `INSERT INTO exercises (
         id, name, muscle_group, equipment, movement_pattern, description,
@@ -134,6 +149,7 @@ export async function updateCustomExercise(
   const values = normalizeInput(input);
 
   try {
+    await assertNameAvailable(db, values.name, id);
     const result = await db.runAsync(
       `UPDATE exercises
        SET name = ?, muscle_group = ?, equipment = ?, movement_pattern = ?, description = ?, updated_at = ?
