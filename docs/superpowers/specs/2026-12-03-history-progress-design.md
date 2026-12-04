@@ -93,7 +93,7 @@ reinforce each other.
   workout over the same eligible sets, last 8 such workouts oldest-first;
   fewer when fewer exist),
   `getLastPerformance(exerciseId, excludeWorkoutId?)` (latest completed
-  workout's ordered sets: weight/reps/date, or null when new).
+  workout's completed sets only, ordered: weight/reps/date, or null when new).
 - `startWorkoutFromRoutine` prefills position-wise from last actuals first
   (single batched latest-per-exercise query; extras beyond the last
   session's count fall back to its last set), then routine targets, then

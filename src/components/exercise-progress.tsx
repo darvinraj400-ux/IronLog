@@ -5,6 +5,7 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { Card } from '@/components/ui/card';
+import { describeBests } from '@/database/personal-records';
 import { Colors, Spacing } from '@/constants/theme';
 import {
   getExerciseBests,
@@ -75,16 +76,7 @@ export function ExerciseProgress({ exerciseId }: { exerciseId: string }) {
     );
   }
 
-  const bestParts: string[] = [];
-  if (bests.bestWeight != null && bests.bestWeight > 0) {
-    bestParts.push(`Best: ${formatNumber(bests.bestWeight)} kg`);
-  }
-  if (bests.bestEst1RM != null) {
-    bestParts.push(`est 1RM ${formatNumber(bests.bestEst1RM)} kg`);
-  }
-  if (bests.bestWeight == null && bests.bestBodyweightReps != null) {
-    bestParts.push(`Best: ${bests.bestBodyweightReps} reps`);
-  }
+  const bestParts = describeBests(bests);
   const maxVolume = Math.max(1, ...trend.map((point) => point.volume));
 
   return (

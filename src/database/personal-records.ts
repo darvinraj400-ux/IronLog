@@ -10,6 +10,24 @@ export function est1RM(weightKg: number, reps: number): number | null {
   return (weightKg * 36) / (37 - reps);
 }
 
+export function formatWeightNumber(value: number): string {
+  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+}
+
+export function describeBests(bests: ExerciseBests): string[] {
+  const lines: string[] = [];
+  if (bests.bestWeight != null && bests.bestWeight > 0) {
+    lines.push(`Best: ${formatWeightNumber(bests.bestWeight)} kg`);
+  }
+  if (bests.bestEst1RM != null && bests.bestEst1RM > 0) {
+    lines.push(`est 1RM ${formatWeightNumber(bests.bestEst1RM)} kg`);
+  }
+  if (bests.bestBodyweightReps != null) {
+    lines.push(`Best BW: ${bests.bestBodyweightReps} reps`);
+  }
+  return lines;
+}
+
 export function isPersonalRecord(
   weight: number | null,
   reps: number | null,

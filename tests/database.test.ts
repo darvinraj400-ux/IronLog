@@ -22,6 +22,7 @@ import {
   type RoutineInput,
 } from '../src/database/routine-repository.ts';
 import {
+  describeBests,
   est1RM,
   isPersonalRecord,
 } from '../src/database/personal-records.ts';
@@ -1156,6 +1157,20 @@ test('first set never badges', async (t) => {
   );
 });
 
+test('bests summaries describe the right records', async (t) => {
+  assert.deepEqual(describeBests({ bestWeight: 100, bestEst1RM: 112.5, bestBodyweightReps: null }), [
+    'Best: 100 kg',
+    'est 1RM 112.5 kg',
+  ]);
+  assert.deepEqual(describeBests({ bestWeight: null, bestEst1RM: null, bestBodyweightReps: null }), []);
+  assert.deepEqual(describeBests({ bestWeight: 0, bestEst1RM: 0, bestBodyweightReps: 15 }), [
+    'Best BW: 15 reps',
+  ]);
+  assert.deepEqual(describeBests({ bestWeight: 0, bestEst1RM: null, bestBodyweightReps: 12 }), [
+    'Best BW: 12 reps',
+  ]);
+});
+
 test('ties do not badge', async (t) => {
   const bests: ExerciseBests = { bestWeight: 100, bestEst1RM: 112.5, bestBodyweightReps: 10 };
   assert.equal(isPersonalRecord(100, 5, bests), null);
@@ -1249,6 +1264,29 @@ test('volume trend is oldest-first', async (t) => {
   assert.equal(trend.length, 2);
   assert.equal(trend[0]?.volume, 480);
   assert.equal(trend[1]?.volume, 500);
+});
+
+test('last performance only includes completed sets', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+  const routine = await createRoutine(db, {
+    name: 'Partial Day',
+    description: null,
+    entries: [{ exerciseId: exercise.id, targetSets: 3 }],
+  });
+  const workout = await startWorkoutFromRoutine(db, routine.id);
+  await completeSet(db, workout.exercises[0]?.sets[0]?.id ?? '', { weightKg: 60, reps: 8 });
+  await saveSetValues(db, workout.exercises[0]?.sets[1]?.id ?? '', { weightKg: 70, reps: null });
+  await finishWorkout(db, workout.id);
+
+  const last = await getLastPerformance(db, exercise.id);
+  assert.deepEqual(
+    last?.sets.map((set) => [set.weightKg, set.reps]),
+    [[60, 8]],
+  );
 });
 
 async function finishWorkoutWithSets(

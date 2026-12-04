@@ -756,6 +756,7 @@ export async function getLastPerformance(
      FROM workout_sets s
      JOIN workout_exercises we ON we.id = s.workout_exercise_id
      WHERE we.workout_id = ? AND we.exercise_id = ?
+       AND s.is_completed = 1 AND s.weight_kg IS NOT NULL AND s.reps IS NOT NULL
      ORDER BY s.position ASC`,
     [workout.id, exerciseId],
   );
