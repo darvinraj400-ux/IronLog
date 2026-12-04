@@ -249,9 +249,9 @@ export function parseBackupDocument(text: string): BackupDocument {
     const row = entry as Record<string, unknown>;
     const id = uniqueId('exercises', index, row.id);
     const name = reqString(row, 'exercises', index, 'name');
-    const folded = name.toLowerCase();
+    const folded = name.trim().toLowerCase();
     if (seenNames.has(folded)) {
-      fail(`Two exercises share the name "${name}".`);
+      fail(`Two exercises share the name "${name.trim()}".`);
     }
     seenNames.set(folded, id);
     return {
@@ -424,6 +424,101 @@ export function previewBackup(doc: BackupDocument): ImportSummary {
     workoutExercises: doc.data.workoutExercises.length,
     workoutSets: doc.data.workoutSets.length,
   };
+}
+
+export async function importBackup(db: SQLiteDatabase, input: unknown): Promise<ImportSummary> {
+  let text: string;
+  if (typeof input === 'string') {
+    text = input;
+  } else {
+    try {
+      const serialized = JSON.stringify(input ?? null);
+      if (typeof serialized !== 'string') {
+        throw new Error('not-serializable');
+      }
+      text = serialized;
+    } catch {
+      throw new Error('This file is not an IronLog backup.');
+    }
+  }
+  const doc = parseBackupDocument(text);
+  const active = await db.getFirstAsync<{ id: string }>(
+    "SELECT id FROM workouts WHERE status = 'active' LIMIT 1",
+  );
+  if (active) {
+    throw new Error('Finish or discard the current workout first.');
+  }
+  const summary = previewBackup(doc);
+  await db.withTransactionAsync(async () => {
+    await db.execAsync('DELETE FROM workout_sets');
+    await db.execAsync('DELETE FROM workout_exercises');
+    await db.execAsync('DELETE FROM workouts');
+    await db.execAsync('DELETE FROM routine_exercises');
+    await db.execAsync('DELETE FROM routines');
+    await db.execAsync('DELETE FROM exercises WHERE is_custom = 1');
+    const remaining = await db.getAllAsync<{ id: string; name: string }>('SELECT id, name FROM exercises');
+    const namesInDb = new Map(remaining.map((row) => [row.name.trim().toLowerCase(), row.id]));
+    for (const row of doc.data.exercises) {
+      const clash = namesInDb.get(row.name.trim().toLowerCase());
+      if (clash !== undefined && clash !== row.id) {
+        throw new Error(`An exercise named "${row.name.trim()}" already exists.`);
+      }
+      namesInDb.set(row.name.trim().toLowerCase(), row.id);
+    }
+    for (const row of doc.data.exercises) {
+      const name = row.name.trim();
+      if (row.is_custom === 1) {
+        await db.runAsync(
+          `INSERT INTO exercises (id, name, muscle_group, equipment, movement_pattern,
+            description, is_custom, created_at, updated_at, archived_at)
+           VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+          [row.id, name, row.muscle_group, row.equipment, row.movement_pattern, row.description, row.created_at, row.updated_at, row.archived_at],
+        );
+      } else {
+        await db.runAsync(
+          `INSERT OR REPLACE INTO exercises (id, name, muscle_group, equipment, movement_pattern,
+            description, is_custom, created_at, updated_at, archived_at)
+           VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)`,
+          [row.id, name, row.muscle_group, row.equipment, row.movement_pattern, row.description, row.created_at, row.updated_at, row.archived_at],
+        );
+      }
+    }
+    for (const row of doc.data.routines) {
+      await db.runAsync(
+        'INSERT INTO routines (id, name, description, created_at, updated_at) VALUES (?, ?, ?, ?, ?)',
+        [row.id, row.name, row.description, row.created_at, row.updated_at],
+      );
+    }
+    for (const row of doc.data.routineExercises) {
+      await db.runAsync(
+        `INSERT INTO routine_exercises (id, routine_id, exercise_id, position, target_sets,
+          target_reps_min, target_reps_max, target_weight_kg, rest_seconds, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [row.id, row.routine_id, row.exercise_id, row.position, row.target_sets, row.target_reps_min, row.target_reps_max, row.target_weight_kg, row.rest_seconds, row.notes],
+      );
+    }
+    for (const row of doc.data.workouts) {
+      await db.runAsync(
+        `INSERT INTO workouts (id, routine_id, name, started_at, completed_at, status, notes)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [row.id, row.routine_id, row.name, row.started_at, row.completed_at, row.status, row.notes],
+      );
+    }
+    for (const row of doc.data.workoutExercises) {
+      await db.runAsync(
+        'INSERT INTO workout_exercises (id, workout_id, exercise_id, position, notes) VALUES (?, ?, ?, ?, ?)',
+        [row.id, row.workout_id, row.exercise_id, row.position, row.notes],
+      );
+    }
+    for (const row of doc.data.workoutSets) {
+      await db.runAsync(
+        `INSERT INTO workout_sets (id, workout_exercise_id, position, weight_kg, reps, rpe, set_type, is_completed, notes, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [row.id, row.workout_exercise_id, row.position, row.weight_kg, row.reps, row.rpe, row.set_type, row.is_completed, row.notes, row.created_at],
+      );
+    }
+  });
+  return summary;
 }
 
 export async function exportDatabase(db: SQLiteDatabase): Promise<BackupDocument> {
