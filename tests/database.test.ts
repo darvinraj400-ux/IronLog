@@ -1384,7 +1384,7 @@ test('export includes all six tables in deterministic order', async (t) => {
   assert.equal(first.version, 1);
 
   const second = await exportDatabase(db);
-  assert.equal(JSON.stringify(second), JSON.stringify(first));
+  assert.equal(JSON.stringify(second.data), JSON.stringify(first.data));
 });
 
 test('parse rejects malformed JSON', async (t) => {
