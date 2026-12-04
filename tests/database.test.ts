@@ -1621,8 +1621,7 @@ test('complete and uncomplete roundtrip keeps values', async (t) => {  const { d
   assert.equal(found?.exercises[0]?.sets[0]?.reps, 8);
 });
 
-test('clearing a completed set is rejected without changing the row', async (t) => {
-  const { db, sqlite } = createTestDatabase();
+test('clearing a completed set is rejected without changing the row', async (t) => {  const { db, sqlite } = createTestDatabase();
   t.after(() => sqlite.close());
   await migrateDatabase(db);
   await seedExercises(db);
@@ -2080,4 +2079,245 @@ test('completed_at before started_at is rejected', async (t) => {
     notes: null,
   });
   await assert.rejects(importBackup(db, raw), /ends before it starts/);
+});
+
+test('clearing a completed set during import is rejected without writing', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const raw = JSON.parse(JSON.stringify(validBackupDocument()));
+  raw.data.exercises.push({
+    id: 'ex_bench_press',
+    name: 'Bench Press',
+    muscle_group: 'Chest',
+    equipment: 'Barbell',
+    movement_pattern: 'Horizontal Push',
+    description: null,
+    is_custom: 0,
+    created_at: NOW,
+    updated_at: NOW,
+    archived_at: null,
+  });
+  raw.data.workouts.push({
+    id: 'w_bad',
+    routine_id: null,
+    name: 'Bad',
+    started_at: NOW,
+    completed_at: LATER,
+    status: 'completed',
+    notes: null,
+  });
+  raw.data.workoutExercises.push({
+    id: 'we_bad',
+    workout_id: 'w_bad',
+    exercise_id: 'ex_bench_press',
+    position: 0,
+    notes: null,
+  });
+  raw.data.workoutSets.push({
+    id: 's_bad1',
+    workout_exercise_id: 'we_bad',
+    position: 0,
+    weight_kg: null,
+    reps: 8,
+    rpe: null,
+    set_type: 'working',
+    is_completed: 1,
+    notes: null,
+    created_at: NOW,
+  });
+  await assert.rejects(importBackup(db, raw), /needs weight and reps when completed/);
+  const count = sqlite.prepare('SELECT COUNT(*) AS count FROM workouts').get() as { count: number };
+  assert.equal(count.count, 0);
+});
+
+test('imported active workout without completed_at is rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const raw = JSON.parse(JSON.stringify(validBackupDocument()));
+  raw.data.workouts.push({
+    id: 'w_bad',
+    routine_id: null,
+    name: 'Bad',
+    started_at: NOW,
+    completed_at: '2026-01-01T01:00:00.000Z',
+    status: 'active',
+    notes: null,
+  });
+  await assert.rejects(importBackup(db, raw), /must not have completed_at/);
+  const count = sqlite.prepare('SELECT COUNT(*) AS count FROM workouts').get() as { count: number };
+  assert.equal(count.count, 0);
+});
+
+test('imported completed workout without completed_at is rejected', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const raw = JSON.parse(JSON.stringify(validBackupDocument()));
+  raw.data.workouts.push({
+    id: 'w_bad',
+    routine_id: null,
+    name: 'Bad',
+    started_at: NOW,
+    completed_at: null,
+    status: 'completed',
+    notes: null,
+  });
+  await assert.rejects(importBackup(db, raw), /needs completed_at/);
+  const count = sqlite.prepare('SELECT COUNT(*) AS count FROM workouts').get() as { count: number };
+  assert.equal(count.count, 0);
+});
+
+test('custom exercise reusing a seed id is rejected without writing', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const raw = JSON.parse(JSON.stringify(validBackupDocument()));
+  raw.data.exercises.push({
+    id: 'ex_bench_press',
+    name: 'Custom Impostor',
+    muscle_group: 'Chest',
+    equipment: 'Barbell',
+    movement_pattern: 'Horizontal Push',
+    description: null,
+    is_custom: 1,
+    created_at: NOW,
+    updated_at: NOW,
+    archived_at: null,
+  });
+  await assert.rejects(importBackup(db, raw), /already exists/);
+  const count = sqlite.prepare("SELECT COUNT(*) AS count FROM exercises WHERE is_custom = 1").get() as { count: number };
+  assert.equal(count.count, 0);
+});
+
+test('parse rejects intra-doc NOCASE duplicate exercise names', async (t) => {  const raw = JSON.parse(JSON.stringify(validBackupDocument()));
+  raw.data.exercises.push(
+    {
+      id: 'e_dup_a',
+      name: 'Stepper',
+      muscle_group: 'Legs',
+      equipment: 'Machine',
+      movement_pattern: 'Stepping',
+      description: null,
+      is_custom: 1,
+      created_at: NOW,
+      updated_at: NOW,
+      archived_at: null,
+    },
+    {
+      id: 'e_dup_b',
+      name: '  STEPPER ',
+      muscle_group: 'Legs',
+      equipment: 'Machine',
+      movement_pattern: 'Stepping',
+      description: null,
+      is_custom: 1,
+      created_at: NOW,
+      updated_at: NOW,
+      archived_at: null,
+    },
+  );
+  assert.throws(() => parseBackupDocument(JSON.stringify(raw)), /share the name/i);
+});
+
+test('completed workouts need completed_at, active ones must not have it', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const before = countRows(sqlite);
+  const completed = JSON.parse(JSON.stringify(validBackupDocument()));
+  completed.data.workouts.push({
+    id: 'w_no_date',
+    routine_id: null,
+    name: 'No Date',
+    started_at: NOW,
+    completed_at: null,
+    status: 'completed',
+    notes: null,
+  });
+  await assert.rejects(importBackup(db, completed), /needs completed_at/);
+  const active = JSON.parse(JSON.stringify(validBackupDocument()));
+  active.data.workouts.push({
+    id: 'w_dated',
+    routine_id: null,
+    name: 'Dated',
+    started_at: NOW,
+    completed_at: LATER,
+    status: 'active',
+    notes: null,
+  });
+  await assert.rejects(importBackup(db, active), /must not have completed_at/);
+  assert.deepEqual(countRows(sqlite), before);
+});
+
+test('truncated backup writes nothing on import', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const before = countRows(sqlite);
+  await assert.rejects(importBackup(db, '{oops'), /not a valid backup file/);
+  assert.deepEqual(countRows(sqlite), before);
+});
+
+test('position collisions write nothing on import', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const before = countRows(sqlite);
+  const raw = JSON.parse(JSON.stringify(validBackupDocument()));
+  raw.data.routines.push({ id: 'r1', name: 'R', description: null, created_at: NOW, updated_at: NOW });
+  raw.data.exercises.push({
+    id: 'e1',
+    name: 'Solo',
+    muscle_group: 'Chest',
+    equipment: 'Barbell',
+    movement_pattern: 'Horizontal Push',
+    description: null,
+    is_custom: 1,
+    created_at: NOW,
+    updated_at: NOW,
+    archived_at: null,
+  });
+  const entry = {
+    routine_id: 'r1',
+    exercise_id: 'e1',
+    position: 0,
+    target_sets: 3,
+    target_reps_min: null,
+    target_reps_max: null,
+    target_weight_kg: null,
+    rest_seconds: null,
+    notes: null,
+  };
+  raw.data.routineExercises.push({ ...entry, id: 're1' }, { ...entry, id: 're2' });
+  await assert.rejects(importBackup(db, raw), /duplicate/i);
+  assert.deepEqual(countRows(sqlite), before);
+});
+
+test('bad dates write nothing on import', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const before = countRows(sqlite);
+  const raw = JSON.parse(JSON.stringify(validBackupDocument()));
+  raw.data.workouts.push({
+    id: 'w_bad',
+    routine_id: null,
+    name: 'Backwards',
+    started_at: LATER,
+    completed_at: NOW,
+    status: 'completed',
+    notes: null,
+  });
+  await assert.rejects(importBackup(db, raw), /ends before it starts/);
+  assert.deepEqual(countRows(sqlite), before);
 });

@@ -322,13 +322,20 @@ export function parseBackupDocument(text: string): BackupDocument {
     if (completedAt != null && completedAt < startedAt) {
       rowError('workouts', index, 'ends before it starts');
     }
+    const status = reqEnum(row, 'workouts', index, 'status', STATUSES) as BackupWorkout['status'];
+    if (status === 'completed' && completedAt == null) {
+      rowError('workouts', index, 'needs completed_at for a completed workout');
+    }
+    if (status === 'active' && completedAt != null) {
+      rowError('workouts', index, 'must not have completed_at while active');
+    }
     return {
       id,
       routine_id: routineId,
       name: reqString(row, 'workouts', index, 'name'),
       started_at: startedAt,
       completed_at: completedAt,
-      status: reqEnum(row, 'workouts', index, 'status', STATUSES) as BackupWorkout['status'],
+      status,
       notes: optString(row, 'workouts', index, 'notes'),
     };
   });
@@ -362,6 +369,9 @@ export function parseBackupDocument(text: string): BackupDocument {
     const rpe = optNumber(row, 'workout_sets', index, 'rpe', 1, 10);
     const setType = reqEnum(row, 'workout_sets', index, 'set_type', SET_TYPES) as BackupWorkoutSet['set_type'];
     const isCompleted = optFlag(row, 'workout_sets', index, 'is_completed');
+    if (isCompleted === 1 && (weightKg == null || reps == null)) {
+      rowError('workout_sets', index, 'needs weight and reps when completed');
+    }
     return {
       id,
       workout_exercise_id: workoutExerciseId,
@@ -458,7 +468,11 @@ export async function importBackup(db: SQLiteDatabase, input: unknown): Promise<
     await db.execAsync('DELETE FROM exercises WHERE is_custom = 1');
     const remaining = await db.getAllAsync<{ id: string; name: string }>('SELECT id, name FROM exercises');
     const namesInDb = new Map(remaining.map((row) => [row.name.trim().toLowerCase(), row.id]));
+    const idsInDb = new Set(remaining.map((row) => row.id));
     for (const row of doc.data.exercises) {
+      if (row.is_custom === 1 && idsInDb.has(row.id)) {
+        throw new Error(`An exercise with this id already exists: "${row.id}".`);
+      }
       const clash = namesInDb.get(row.name.trim().toLowerCase());
       if (clash !== undefined && clash !== row.id) {
         throw new Error(`An exercise named "${row.name.trim()}" already exists.`);
