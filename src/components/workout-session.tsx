@@ -1,5 +1,5 @@
 import { useSQLiteContext } from 'expo-sqlite';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
@@ -8,16 +8,20 @@ import { Card } from '@/components/ui/card';
 import { AppTextInput } from '@/components/ui/text-input';
 import { Colors, Spacing } from '@/constants/theme';
 import { listActiveExercises, type Exercise } from '@/database/exercise-repository';
+import { isPersonalRecord } from '@/database/personal-records';
 import {
   addWorkoutExercise,
   addWorkoutSet,
   cancelWorkout,
   completeSet,
   finishWorkout,
+  getExerciseBests,
+  getLastPerformance,
   removeWorkoutExercise,
   removeWorkoutSet,
   saveSetValues,
   uncompleteSet,
+  type LastPerformance,
   type Workout,
   type WorkoutSet,
 } from '@/database/workout-repository';
@@ -41,6 +45,13 @@ export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
   const [confirmingCancel, setConfirmingCancel] = useState(false);
   const [busy, setBusy] = useState(false);
   const [busyRef] = useState(() => ({ current: false }));
+  const [lastMap, setLastMap] = useState<Record<string, LastPerformance>>({});
+  const [prBadges, setPrBadges] = useState<Record<string, string>>({});
+  const prLabels: Record<string, string> = {
+    weight: 'New PR — weight',
+    strength: 'New PR — est 1RM',
+    reps: 'New PR — reps',
+  };
 
   // Flushes typed-but-unblurred drafts on unmount (e.g. tab switch mid-keystroke).
   const liveRef = useRef({ workout, drafts });
@@ -64,6 +75,36 @@ export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
       }
     };
   }, [db]);
+
+  const loadedLastFor = useRef<string | null>(null);
+  useEffect(() => {
+    const key = `${workout.id}:${workout.exercises.map((entry) => entry.exerciseId).join(',')}`;
+    if (loadedLastFor.current === key) return;
+    loadedLastFor.current = key;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const entries = await Promise.all(
+          workout.exercises.map(async (entry) => ({
+            id: entry.exerciseId,
+            last: await getLastPerformance(db, entry.exerciseId, workout.id),
+          })),
+        );
+        if (!cancelled) {
+          const map: Record<string, LastPerformance> = {};
+          for (const row of entries) {
+            map[row.id] = row.last;
+          }
+          setLastMap(map);
+        }
+      } catch {
+        // Last-time lines are enhancement-only; failures stay silent.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [db, workout]);
 
   function draftFor(set: WorkoutSet): Draft {
     return (
@@ -149,8 +190,14 @@ export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
     );
   }
 
-  async function handleTick(set: WorkoutSet) {
+  async function handleTick(set: WorkoutSet, exerciseId: string) {
     if (set.isCompleted) {
+      setPrBadges((prev) => {
+        if (!(set.id in prev)) return prev;
+        const next = { ...prev };
+        delete next[set.id];
+        return next;
+      });
       await runGuarded(() => uncompleteSet(db, set.id));
       return;
     }
@@ -161,7 +208,14 @@ export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
       setError('Enter weight and reps to complete a set.');
       return;
     }
-    await runGuarded(() => completeSet(db, set.id, { weightKg: weight, reps }));
+    await runGuarded(async () => {
+      const bests = await getExerciseBests(db, exerciseId, workout.id);
+      await completeSet(db, set.id, { weightKg: weight, reps });
+      const kind = isPersonalRecord(weight, reps, bests);
+      if (kind) {
+        setPrBadges((prev) => ({ ...prev, [set.id]: prLabels[kind] ?? 'New PR' }));
+      }
+    });
   }
 
   async function ensureLibrary() {
@@ -183,19 +237,26 @@ export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
 
   return (
     <View style={styles.session}>
-      {workout.exercises.map((entry) => (
-        <Card key={entry.id}>
-          <View style={styles.entryHeader}>
-            <ThemedText style={styles.entryName}>
-              {entry.exerciseName ?? 'Unavailable exercise'}
-            </ThemedText>
-            {entry.exerciseArchived ? (
-              <ThemedText type="small" themeColor="accent">
-                Archived
+      {workout.exercises.map((entry) => {
+        const last = lastMap[entry.exerciseId];
+        return (
+          <Card key={entry.id}>
+            <View style={styles.entryHeader}>
+              <ThemedText style={styles.entryName}>
+                {entry.exerciseName ?? 'Unavailable exercise'}
+              </ThemedText>
+              {entry.exerciseArchived ? (
+                <ThemedText type="small" themeColor="accent">
+                  Archived
+                </ThemedText>
+              ) : null}
+            </View>
+            {last ? (
+              <ThemedText type="small" themeColor="textSecondary">
+                Last: {formatLastSets(last.sets)} · {formatDate(last.completedAt)}
               </ThemedText>
             ) : null}
-          </View>
-          {entry.restSeconds != null ? (
+            {entry.restSeconds != null ? (
             <ThemedText type="small" themeColor="textSecondary">
               Rest {entry.restSeconds}s
             </ThemedText>
@@ -204,15 +265,17 @@ export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
 
           {entry.sets.map((set, index) => {
             const draft = draftFor(set);
+            const prLabel = prBadges[set.id];
             return (
-              <View key={set.id} style={styles.setRow}>
+              <Fragment key={set.id}>
+              <View style={styles.setRow}>
                 <Pressable
                   accessibilityRole="checkbox"
                   accessibilityState={{ checked: set.isCompleted }}
                   aria-checked={set.isCompleted}
                   accessibilityLabel={`Mark set ${index + 1} ${set.isCompleted ? 'not done' : 'done'}`}
                   disabled={busy}
-                  onPress={() => void handleTick(set)}
+                  onPress={() => void handleTick(set, entry.exerciseId)}
                   style={({ pressed }) => [
                     styles.tick,
                     set.isCompleted && styles.tickDone,
@@ -230,17 +293,19 @@ export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
                       onBlur={() => void handleEndEditing(set)}
                       keyboardType="numeric"
                       editable={!busy}
+                      style={styles.setInput}
                     />
                   </View>
                   <View style={styles.numberField}>
                     <AppTextInput
-                      label="Reps"
+                      label={`Set ${index + 1} reps`}
                       placeholder="0"
                       value={draft.reps}
                       onChangeText={(value) => updateDraft(set, { reps: value })}
                       onBlur={() => void handleEndEditing(set)}
                       keyboardType="numeric"
                       editable={!busy}
+                      style={styles.setInput}
                     />
                   </View>
                 </View>
@@ -257,6 +322,12 @@ export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
                   </ThemedText>
                 </Pressable>
               </View>
+              {prLabel ? (
+                <ThemedText themeColor="accent" accessibilityRole="alert">
+                  {prLabel}
+                </ThemedText>
+              ) : null}
+              </Fragment>
             );
           })}
 
@@ -274,8 +345,9 @@ export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
               onPress={() => void runGuarded(() => removeWorkoutExercise(db, entry.id))}
             />
           </View>
-        </Card>
-      ))}
+          </Card>
+        );
+      })}
 
       <ThemedText type="small" themeColor="textSecondary">
         Add exercises
@@ -357,6 +429,16 @@ export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
   );
 }
 
+function formatLastSets(sets: { weightKg: number | null; reps: number | null }[]) {
+  return sets
+    .map((set) => `${set.weightKg ?? '–'} × ${set.reps ?? '–'}`)
+    .join(', ');
+}
+
+function formatDate(value: string) {
+  return new Date(value).toLocaleDateString();
+}
+
 const styles = StyleSheet.create({
   session: {
     gap: Spacing.three,
@@ -387,10 +469,14 @@ const styles = StyleSheet.create({
     borderColor: Colors.dark.border,
     borderRadius: Spacing.two,
     borderWidth: 1,
-    height: 48,
+    height: 56,
     justifyContent: 'center',
     marginBottom: 2,
-    width: 48,
+    width: 56,
+  },
+  setInput: {
+    fontSize: 20,
+    fontWeight: '700',
   },
   tickDone: {
     backgroundColor: Colors.dark.accent,

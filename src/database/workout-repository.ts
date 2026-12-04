@@ -713,7 +713,7 @@ export async function getExerciseVolumeTrend(
      JOIN workouts w ON w.id = we.workout_id
      WHERE we.exercise_id = ? AND w.status = 'completed' AND ${ELIGIBLE_SETS}
      GROUP BY we.workout_id
-     ORDER BY w.completed_at DESC
+     ORDER BY MAX(w.completed_at) DESC, MAX(w.rowid) DESC
      LIMIT ?`,
     [exerciseId, limit],
   );
