@@ -285,6 +285,34 @@ git commit -m "docs: record history and progress verification"
 
 ---
 
+## Verification Record (2026-12-03)
+
+- `npm test`: PASS — 75/75 tests in `tests/database.test.ts` (62 carried + 13 new: 8 analytics reads + 4 prefill + 1 tiebreak).
+- `npx tsc --noEmit`: PASS.
+- `npx expo lint`: PASS.
+- `npx expo-doctor`: `20/20 checks passed. No issues detected!`
+- Android entry bundle: HTTP 200, 9039075 bytes, `application/javascript; charset=UTF-8`; Metro `Android Bundled 11136ms node_modules/expo-router/entry.js (1848 modules)` with no errors for the bundle itself.
+- Browser flow (dev web target, browser OPFS database; user on-device database untouched):
+  1. History lists every completed workout newest-first; rows open the read-only summaries.
+  2. An exercise progress section shows bests (`Best: 60 kg · est 1RM 72 kg`), volume bars (420 for the 60×7 session), and recent sets.
+  3. A second session of the same routine shows Last lines (`Last: 60 × 7, – × 5, – × 5 · 12/3/2026`) and actuals-prefilled rows.
+  4. Beating a record shows the `New PR` badge (62.5 kg over a 60 kg best); ties do not badge (repo-tested).
+  5. Reload mid-session reopens the same active workout with typed-but-unticked drafts intact (`onBlur` autosave + unmount flush; fixed two real bugs found here — see deviations).
+  6. Archived an exercise mid-workout: detail shows the `Archived` marker and the set still ticked cleanly.
+  7. Browser console: zero errors and zero warnings at every checked step.
+- Physical Android checks: PENDING user device evidence — History scrolling, progress charts, PR badges, bigger tick targets, numeric keyboard. Not claimed.
+- Deviations from the plan text (behavior unchanged unless noted):
+  - Used port 8082 (port 8081 is occupied by the user's existing Expo tunnel server).
+  - The Progress section lives in a new `src/components/exercise-progress.tsx` instead of inline in the detail screen (same pattern as ExerciseForm/RoutineEditor/WorkoutSession).
+  - The task-done gate caught a real ordering flake (`history orders newest first` failed under load): `ORDER BY completed_at` ties within the same millisecond. Fixed with `rowid DESC` tiebreaks on `listRecent`, `listExerciseHistory`, `getLastPerformance`, and the trend's `MAX(w.rowid)`, plus a deterministic same-timestamp regression test. A second flake-hunt pass re-ran the suite green repeatedly.
+  - `onBlur` replaced `onEndEditing` for draft autosave: React Native Web never fires `onEndEditing` (only `onSubmitEditing`), so typed-but-unticked values were silently lost on reload. Verified fixed by reload round-trip.
+  - Single-field edits wiped the sibling field (new drafts seeded from blanks instead of the row's current values). Fixed by merging over current values; verified by editing one field and reloading.
+  - `aria-checked` is now set explicitly on tick checkboxes: the snapshot serializer showed `checked=false` on ticked boxes and DOM inspection confirmed the missing attribute (RN Web does not map `accessibilityState.checked` to `aria-checked`).
+  - `Reps` labels are now per-set (`Set N reps`) for screen-reader clarity (minor a11y, no plan change needed).
+  - `Requiring unknown module` SSR flake on cold fresh-tab deep links (same class as M4/M5/M6); reload renders correctly. Client-side navigation unaffected.
+
+---
+
 ## Self-Review
 
 After writing the complete plan, look at the spec with fresh eyes and check the plan against it. This is a checklist you run yourself — not a subagent dispatch.
