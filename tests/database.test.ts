@@ -27,6 +27,12 @@ import {
   isPersonalRecord,
 } from '../src/database/personal-records.ts';
 import {
+  exportDatabase,
+  parseBackupDocument,
+  previewBackup,
+  type BackupDocument,
+} from '../src/database/backup.ts';
+import {
   addWorkoutExercise,
   addWorkoutSet,
   cancelWorkout,
@@ -1308,6 +1314,161 @@ async function finishWorkoutWithSets(
   }
   await finishWorkout(db, workout.id);
 }
+
+async function finishWorkoutFully(db: SQLiteDatabase, exerciseId: string): Promise<void> {
+  const routine = await createRoutine(db, {
+    name: 'Backup Builder',
+    description: null,
+    entries: [
+      {
+        exerciseId,
+        targetSets: 2,
+        targetRepsMin: 6,
+        targetRepsMax: 10,
+        targetWeightKg: 80,
+        restSeconds: 120,
+        notes: 'Cues',
+      },
+    ],
+  });
+  const workout = await startWorkoutFromRoutine(db, routine.id);
+  for (const set of workout.exercises[0]?.sets ?? []) {
+    const draft = (await getWorkoutById(db, workout.id))?.exercises[0]?.sets.find(
+      (row) => row.id === set.id,
+    );
+    await completeSet(db, set.id, {
+      weightKg: draft?.weightKg ?? 0,
+      reps: draft?.reps ?? 1,
+    });
+  }
+  await finishWorkout(db, workout.id);
+}
+
+function validBackupDocument(): BackupDocument {
+  return {
+    format: 'ironlog-backup',
+    version: 1,
+    exportedAt: '2026-01-01T00:00:00.000Z',
+    data: {
+      exercises: [],
+      routines: [],
+      routineExercises: [],
+      workouts: [],
+      workoutExercises: [],
+      workoutSets: [],
+    },
+  };
+}
+
+test('export includes all six tables in deterministic order', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+  const routine = await createRoutine(db, workoutRoutineInput('Backup Day', exercise.id));
+  const workout = await startWorkoutFromRoutine(db, routine.id);
+  await completeSet(db, workout.exercises[0]?.sets[0]?.id ?? '', { weightKg: 80, reps: 6 });
+  await finishWorkout(db, workout.id);
+
+  const first = await exportDatabase(db);
+  assert.equal(first.data.exercises.length, 22);
+  assert.equal(first.data.routines.length, 1);
+  assert.equal(first.data.routineExercises.length, 1);
+  assert.equal(first.data.workouts.length, 1);
+  assert.equal(first.data.workoutExercises.length, 1);
+  assert.equal(first.data.workoutSets.length, 3);
+  assert.ok(first.data.exercises.some((row) => row.name === 'Custom Test Press'));
+  assert.equal(first.format, 'ironlog-backup');
+  assert.equal(first.version, 1);
+
+  const second = await exportDatabase(db);
+  assert.equal(JSON.stringify(second), JSON.stringify(first));
+});
+
+test('parse rejects malformed JSON', async (t) => {
+  assert.throws(() => parseBackupDocument('  '), /Paste an IronLog backup/);
+  assert.throws(() => parseBackupDocument('{oops'), /not a valid backup file/);
+});
+
+test('parse rejects wrong envelope', async (t) => {
+  assert.throws(() => parseBackupDocument('null'), /not an IronLog backup/);
+  assert.throws(() => parseBackupDocument('{"format":"x"}'), /not an IronLog backup/);
+});
+
+test('parse rejects newer versions with an update hint', async (t) => {
+  const doc = { ...validBackupDocument(), version: 2 };
+  assert.throws(() => parseBackupDocument(JSON.stringify(doc)), /newer version of IronLog/);
+  const ancient = { ...validBackupDocument(), version: 0 };
+  assert.throws(() => parseBackupDocument(JSON.stringify(ancient)), /Unsupported backup version/);
+});
+
+test('parse rejects missing tables', async (t) => {
+  const raw = JSON.parse(JSON.stringify(validBackupDocument()));
+  delete raw.data.workouts;
+  assert.throws(() => parseBackupDocument(JSON.stringify(raw)), /"workouts"/);
+});
+
+test('parse rejects dangling references', async (t) => {
+  const raw = JSON.parse(JSON.stringify(validBackupDocument()));
+  raw.data.routineExercises.push({
+    id: 're_orphan',
+    routine_id: 'missing',
+    exercise_id: 'missing',
+    position: 0,
+    target_sets: 3,
+    target_reps_min: null,
+    target_reps_max: null,
+    target_weight_kg: null,
+    rest_seconds: null,
+    notes: null,
+  });
+  assert.throws(() => parseBackupDocument(JSON.stringify(raw)), /unknown|dangling/i);
+});
+
+test('parse rejects duplicate ids', async (t) => {
+  const raw = JSON.parse(JSON.stringify(validBackupDocument()));
+  const row = {
+    id: 'dup',
+    name: 'Dup Day',
+    description: null,
+    created_at: NOW,
+    updated_at: NOW,
+  };
+  raw.data.routines.push(row, { ...row });
+  assert.throws(() => parseBackupDocument(JSON.stringify(raw)), /duplicate/i);
+});
+
+test('parse rejects bad enum values', async (t) => {
+  const raw = JSON.parse(JSON.stringify(validBackupDocument()));
+  raw.data.workouts.push({
+    id: 'w_bad',
+    routine_id: null,
+    name: 'Bad',
+    started_at: NOW,
+    completed_at: null,
+    status: 'done',
+    notes: null,
+  });
+  assert.throws(() => parseBackupDocument(JSON.stringify(raw)), /status/i);
+});
+
+test('preview counts rows', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exported = await exportDatabase(db);
+
+  assert.deepEqual(previewBackup(exported), {
+    exercises: 21,
+    routines: 0,
+    routineExercises: 0,
+    workouts: 0,
+    workoutExercises: 0,
+    workoutSets: 0,
+  });
+});
 
 test('prefill prefers last actuals over targets', async (t) => {
   const { db, sqlite } = createTestDatabase();
