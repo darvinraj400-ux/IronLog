@@ -148,7 +148,10 @@ export default function SettingsScreen() {
             accessibilityLabel="Paste backup JSON"
             placeholder='Paste the JSON of an IronLog backup here'
             value={pasteText}
-            onChangeText={setPasteText}
+            onChangeText={(value) => {
+              setPasteText(value);
+              setReview(null);
+            }}
             multiline
             numberOfLines={8}
             autoCapitalize="none"
