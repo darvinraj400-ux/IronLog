@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,4 +41,19 @@ test('teal pairs meet the 4.5:1 legibility floor', () => {
   assert.ok(contrastRatio('#5BC8B0', '#17130E') >= 4.5, 'accentText on accent');
   // Light mirror: deep teal against white.
   assert.ok(contrastRatio('#0E7C66', '#FFFFFF') >= 4.5, 'light accent on background');
+});
+
+test('polish primitives wire the token ramp with safe fallbacks', () => {
+  const uiDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'components', 'ui');
+  assert.ok(existsSync(join(uiDir, 'hero.tsx')), 'hero.tsx exists');
+  assert.ok(existsSync(join(uiDir, 'row-icon.tsx')), 'row-icon.tsx exists');
+  const hero = readFileSync(join(uiDir, 'hero.tsx'), 'utf8');
+  assert.match(hero, /LinearGradient/, 'hero renders a real gradient');
+  assert.match(hero, /heroFrom/, 'hero starts from the token');
+  assert.match(hero, /heroTo/, 'hero ends at the token');
+  assert.match(hero, /backgroundColor/, 'hero keeps a solid fallback under the gradient');
+  const rowIcon = readFileSync(join(uiDir, 'row-icon.tsx'), 'utf8');
+  assert.match(rowIcon, /MaterialIcons/, 'row icon uses the cross-platform set');
+  assert.match(rowIcon, /width: 40/, 'row icon box has a fixed size');
+  assert.match(rowIcon, /height: 40/, 'row icon box has a fixed size');
 });
