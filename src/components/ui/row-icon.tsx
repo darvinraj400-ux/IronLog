@@ -13,6 +13,7 @@ export function RowIcon({ name, tone = 'primary' }: RowIconProps) {
   return (
     <View
       accessible={false}
+      aria-hidden
       importantForAccessibility="no-hide-descendants"
       style={[styles.box, tone === 'primary' ? styles.primary : styles.secondary]}>
       <MaterialIcons name={name} size={22} color={glyph} />
@@ -24,6 +25,8 @@ const styles = StyleSheet.create({
   box: {
     alignItems: 'center',
     borderRadius: 12,
+    flexGrow: 0,
+    flexShrink: 0,
     height: 40,
     justifyContent: 'center',
     width: 40,

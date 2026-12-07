@@ -57,3 +57,14 @@ test('polish primitives wire the token ramp with safe fallbacks', () => {
   assert.match(rowIcon, /width: 40/, 'row icon box has a fixed size');
   assert.match(rowIcon, /height: 40/, 'row icon box has a fixed size');
 });
+
+test('decorative icons hide from assistive tech and hold their size', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const rowIcon = readFileSync(join(root, 'src', 'components', 'ui', 'row-icon.tsx'), 'utf8');
+  assert.match(rowIcon, /aria-hidden/, 'row icon hides its glyph from screen readers');
+  assert.match(rowIcon, /flexShrink: 0/, 'row icon box never shrinks inside rows');
+  const webTabs = readFileSync(join(root, 'src', 'components', 'app-tabs.web.tsx'), 'utf8');
+  assert.match(webTabs, /aria-hidden/, 'web tab icons hide from screen readers');
+  const exercises = readFileSync(join(root, 'src', 'app', '(tabs)', 'exercises', 'index.tsx'), 'utf8');
+  assert.match(exercises, /gap: Spacing\.two/, 'exercise rows keep breathing room around the icon');
+});

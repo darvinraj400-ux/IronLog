@@ -68,6 +68,7 @@ export function TabButton({ children, isFocused, ...props }: TabButtonProps) {
           <MaterialIcons
             name={icon}
             size={20}
+            aria-hidden
             color={isFocused ? Colors.dark.accent : Colors.dark.textSecondary}
           />
         ) : null}

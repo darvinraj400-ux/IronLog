@@ -7,7 +7,7 @@ text-only. The app works well but reads flat and single-note.
 
 ## Goals
 - Calm teal-forward dark identity across Home, Workout, Exercises, History, Settings.
-- Exactly two gradient moments: Home hero, active-workout header.
+- One hero per key screen state (Home, Workout idle, Workout active — only one visible at a time).
 - Content icons on routine rows, history rows, workout states, settings sections,
   empty states, and the text-only web tab bar.
 - Minimalist cleanup: less border noise, slightly more spacing, flatter cards.
@@ -37,10 +37,10 @@ every label; any change to data logic, validation copy, or offline behavior.
   for consistency.
 
 ## Decided
-Teal primary / ember secondary / violet dropped; two gradients (Home hero,
-active-workout header); Material icons incl. web tab bar; no `expo-symbols`
+Teal primary / ember secondary / violet dropped; one hero per key screen state
+(Home, Workout idle, Workout active); Material icons incl. web tab bar; no `expo-symbols`
 in content (iOS-only); dark-only.
 
 ## Left to the builder
 Exact icon per row, final hex ramp values, hero copy, spacing numbers — settle
-while implementing, keep the two-gradient / two-accent ceiling.
+while implementing, keep the one-hero-per-screen / two-accent ceiling.
