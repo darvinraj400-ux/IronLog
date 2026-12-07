@@ -22,6 +22,11 @@ import {
   type RoutineInput,
 } from '../src/database/routine-repository.ts';
 import {
+  addGoal,
+  listGoals,
+  removeGoal,
+} from '../src/database/goals-repository.ts';
+import {
   describeBests,
   est1RM,
   isPersonalRecord,
@@ -158,7 +163,7 @@ function insertSet(
     );
 }
 
-test('migration creates the six core tables and is idempotent', async (t) => {
+test('migration creates the core tables and is idempotent', async (t) => {
   const { db, sqlite } = createTestDatabase();
   t.after(() => sqlite.close());
 
@@ -166,7 +171,7 @@ test('migration creates the six core tables and is idempotent', async (t) => {
   await migrateDatabase(db);
 
   const version = sqlite.prepare('PRAGMA user_version').get() as { user_version: number };
-  assert.equal(version.user_version, 1);
+  assert.equal(version.user_version, 2);
   const tables = sqlite
     .prepare(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
@@ -175,6 +180,7 @@ test('migration creates the six core tables and is idempotent', async (t) => {
     .map((row) => (row as { name: string }).name);
   assert.deepEqual(tables, [
     'exercises',
+    'goals',
     'routine_exercises',
     'routines',
     'workout_exercises',
@@ -2320,4 +2326,34 @@ test('bad dates write nothing on import', async (t) => {
   });
   await assert.rejects(importBackup(db, raw), /ends before it starts/);
   assert.deepEqual(countRows(sqlite), before);
+});
+
+test('goals round-trip newest-first and reject blanks', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+
+  const first = await addGoal(db, { text: '  Squat 100 kg  ' });
+  assert.match(first.id, /^[0-9a-f]{32}$/);
+  assert.equal(first.text, 'Squat 100 kg');
+  assert.equal(first.targetDate, null);
+  assert.equal(typeof first.createdAt, 'string');
+  const second = await addGoal(db, { text: 'Run 5k', targetDate: '2026-06-01' });
+  assert.equal(second.targetDate, '2026-06-01');
+
+  assert.deepEqual(
+    (await listGoals(db)).map((goal) => goal.id),
+    [second.id, first.id],
+  );
+
+  await assert.rejects(addGoal(db, { text: '   ' }), /required/);
+  await assert.rejects(addGoal(db, { text: '   ', targetDate: '2026-06-01' }), /required/);
+  await assert.rejects(removeGoal(db, 'missing'), /Goal not found/);
+  assert.equal((await listGoals(db)).length, 2);
+
+  await removeGoal(db, first.id);
+  assert.deepEqual(
+    (await listGoals(db)).map((goal) => goal.id),
+    [second.id],
+  );
 });

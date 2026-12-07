@@ -86,6 +86,12 @@ const migrations: readonly Migration[] = [
       `CREATE INDEX exercises_active_name ON exercises(archived_at, name)`,
     ],
   },
+  {
+    version: 2,
+    statements: [
+      `CREATE TABLE goals (id TEXT PRIMARY KEY, text TEXT NOT NULL CHECK (length(trim(text)) > 0), target_date TEXT, created_at TEXT NOT NULL)`,
+    ],
+  },
 ];
 
 export const DATABASE_VERSION = migrations[migrations.length - 1]?.version ?? 0;
