@@ -94,8 +94,11 @@ export default function CoachScreen() {
         setGoals(goalRows);
       }
     } catch {
-      // The screen stays usable; chat send surfaces errors per attempt.
+      // The screen stays usable; fall back to the setup prompt so a config
+      // load failure can't leave an infinite spinner. Chat send surfaces
+      // errors per attempt.
       if (request === requestId.current) {
+        setConfig({ baseUrl: '', model: '', hasKey: false, persisted: false });
         setGoals((current) => current ?? []);
       }
     }
