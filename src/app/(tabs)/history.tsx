@@ -6,6 +6,7 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { ThemedText } from '@/components/themed-text';
 import { AppButton } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { RowIcon } from '@/components/ui/row-icon';
 import { Screen } from '@/components/ui/screen';
 import { Colors, Spacing } from '@/constants/theme';
 import { listRecent, type WorkoutSummary } from '@/database/workout-repository';
@@ -75,7 +76,10 @@ export default function HistoryScreen() {
           ) : null}
           {recent.length === 0 ? (
             <Card>
-              <ThemedText>No completed workouts yet.</ThemedText>
+              <View style={styles.messageRow}>
+                <RowIcon name="history" tone="primary" />
+                <ThemedText style={styles.messageText}>No completed workouts yet.</ThemedText>
+              </View>
             </Card>
           ) : (
             recent.map((workout) => (
@@ -87,12 +91,15 @@ export default function HistoryScreen() {
                   router.push({ pathname: '/workout/[id]', params: { id: workout.id } })
                 }
                 style={({ pressed }) => pressed && styles.pressed}>
-                <Card>
-                  <ThemedText style={styles.rowName}>{workout.name}</ThemedText>
-                  <ThemedText type="small" themeColor="textSecondary">
-                    {formatDate(workout.completedAt)} · {workout.completedSets}/
-                    {workout.totalSets} sets
-                  </ThemedText>
+                <Card style={styles.row}>
+                  <RowIcon name="history" tone="primary" />
+                  <View style={styles.rowText}>
+                    <ThemedText style={styles.rowName}>{workout.name}</ThemedText>
+                    <ThemedText type="small" themeColor="textSecondary">
+                      {formatDate(workout.completedAt)} · {workout.completedSets}/
+                      {workout.totalSets} sets
+                    </ThemedText>
+                  </View>
                 </Card>
               </Pressable>
             ))
@@ -115,6 +122,23 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.82,
+  },
+  row: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
+  rowText: {
+    flex: 1,
+    gap: Spacing.half,
+  },
+  messageRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
+  messageText: {
+    flex: 1,
   },
   rowName: {
     fontWeight: 600,

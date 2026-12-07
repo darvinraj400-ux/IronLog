@@ -1,12 +1,14 @@
 import { useSQLiteContext } from 'expo-sqlite';
 import { useRef, useState } from 'react';
-import { Platform, Share, StyleSheet } from 'react-native';
+import { Platform, Share, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { AppButton } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { RowIcon } from '@/components/ui/row-icon';
 import { Screen } from '@/components/ui/screen';
 import { AppTextInput } from '@/components/ui/text-input';
+import { Spacing } from '@/constants/theme';
 import {
   exportDatabase,
   importBackup,
@@ -89,7 +91,10 @@ export default function SettingsScreen() {
   return (
     <Screen title="Settings" description="Simple defaults for a local-first training log.">
       <Card>
-        <ThemedText type="subtitle">Initial defaults</ThemedText>
+        <View style={styles.sectionHeader}>
+          <RowIcon name="tune" tone="primary" />
+          <ThemedText type="subtitle">Initial defaults</ThemedText>
+        </View>
 
         <ThemedText type="smallBold">Weight unit</ThemedText>
         <ThemedText themeColor="textSecondary">Kilograms</ThemedText>
@@ -103,7 +108,10 @@ export default function SettingsScreen() {
         </ThemedText>
       </Card>
 
-      <ThemedText type="subtitle">Backup</ThemedText>
+      <View style={styles.sectionHeader}>
+        <RowIcon name="cloud-upload" tone="primary" />
+        <ThemedText type="subtitle">Backup</ThemedText>
+      </View>
       <ThemedText themeColor="textSecondary">
         Your backup is a portable file that only you keep. There is no cloud account involved.
       </ThemedText>
@@ -143,7 +151,10 @@ export default function SettingsScreen() {
 
       {showImport ? (
         <Card>
-          <ThemedText type="smallBold">Paste a backup file</ThemedText>
+          <View style={styles.sectionHeader}>
+            <RowIcon name="cloud-download" tone="primary" />
+            <ThemedText type="smallBold">Paste a backup file</ThemedText>
+          </View>
           <AppTextInput
             accessibilityLabel="Paste backup JSON"
             placeholder='Paste the JSON of an IronLog backup here'
@@ -210,5 +221,10 @@ const styles = StyleSheet.create({
   tallInput: {
     minHeight: 160,
     textAlignVertical: 'top',
+  },
+  sectionHeader: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: Spacing.two,
   },
 });

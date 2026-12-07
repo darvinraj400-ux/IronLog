@@ -6,6 +6,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, View } from 'reac
 import { ThemedText } from '@/components/themed-text';
 import { AppButton } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { RowIcon } from '@/components/ui/row-icon';
 import { Screen } from '@/components/ui/screen';
 import { AppTextInput } from '@/components/ui/text-input';
 import { Colors, Spacing } from '@/constants/theme';
@@ -149,6 +150,7 @@ export default function ExercisesScreen() {
                 }
                 style={({ pressed }) => pressed && styles.pressed}>
                 <Card style={styles.row}>
+                  <RowIcon name="fitness-center" tone="primary" />
                   <View style={styles.rowText}>
                     <ThemedText style={styles.rowName}>{exercise.name}</ThemedText>
                     <ThemedText type="small" themeColor="textSecondary">
@@ -156,7 +158,7 @@ export default function ExercisesScreen() {
                     </ThemedText>
                   </View>
                   {exercise.isCustom ? (
-                    <ThemedText type="small" themeColor="accent">
+                    <ThemedText type="small" themeColor="accentSecondary">
                       Custom
                     </ThemedText>
                   ) : null}

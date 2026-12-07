@@ -6,6 +6,7 @@ import {
   TabTriggerSlotProps,
   TabListProps,
 } from 'expo-router/ui';
+import { MaterialIcons } from '@expo/vector-icons';
 import type { Ref } from 'react';
 import { Pressable, View, StyleSheet, type PressableInstance } from 'react-native';
 
@@ -13,6 +14,14 @@ import { Colors, MaxContentWidth, Spacing } from '@/constants/theme';
 
 import { ThemedText } from './themed-text';
 import { ThemedView } from './themed-view';
+
+const tabIcons: Record<string, keyof typeof MaterialIcons.glyphMap> = {
+  Home: 'home',
+  Workout: 'fitness-center',
+  Exercises: 'library-books',
+  History: 'history',
+  Settings: 'settings',
+};
 
 export default function AppTabs() {
   return (
@@ -44,6 +53,7 @@ export default function AppTabs() {
 type TabButtonProps = Omit<TabTriggerSlotProps, 'ref'> & { ref?: Ref<PressableInstance> };
 
 export function TabButton({ children, isFocused, ...props }: TabButtonProps) {
+  const icon = typeof children === 'string' ? tabIcons[children] : undefined;
   return (
     <Pressable
       {...props}
@@ -54,6 +64,13 @@ export function TabButton({ children, isFocused, ...props }: TabButtonProps) {
       <ThemedView
         type={isFocused ? 'backgroundSelected' : 'backgroundElement'}
         style={styles.tabButtonView}>
+        {icon ? (
+          <MaterialIcons
+            name={icon}
+            size={20}
+            color={isFocused ? Colors.dark.accent : Colors.dark.textSecondary}
+          />
+        ) : null}
         <ThemedText type="small" themeColor={isFocused ? 'text' : 'textSecondary'}>
           {children}
         </ThemedText>
@@ -98,6 +115,9 @@ const styles = StyleSheet.create({
     opacity: 0.7,
   },
   tabButtonView: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: Spacing.one,
     justifyContent: 'center',
     minHeight: 44,
     paddingVertical: Spacing.one,
