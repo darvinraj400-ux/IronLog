@@ -17,7 +17,7 @@ export type PlanDraft = {
 
 const NO_PLAN_MESSAGE = 'This reply has no usable plan.';
 
-function normalizeName(value: string): string {
+export function normalizeExerciseName(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
 
@@ -75,10 +75,10 @@ export function matchExerciseName(
   name: string,
   library: { id: string; name: string }[],
 ): { id: string } | null {
-  const wanted = normalizeName(name);
+  const wanted = normalizeExerciseName(name);
   if (!wanted) return null;
   // Never auto-resolve unknowns: exact normalized equality or nothing.
-  const found = library.find((exercise) => normalizeName(exercise.name) === wanted);
+  const found = library.find((exercise) => normalizeExerciseName(exercise.name) === wanted);
   return found ? { id: found.id } : null;
 }
 

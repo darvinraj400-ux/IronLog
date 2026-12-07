@@ -55,6 +55,7 @@ async function removeItem(key: string): Promise<void> {
 
 export function normalizeEndpointUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return '';
   if (trimmed.endsWith(CHAT_COMPLETIONS_SUFFIX)) {
     return trimmed;
   }

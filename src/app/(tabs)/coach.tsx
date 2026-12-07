@@ -9,6 +9,7 @@ import { sendCoachMessage } from '@/ai/coach-client';
 import {
   buildRoutineInput,
   matchExerciseName,
+  normalizeExerciseName,
   parseIronlogPlan,
   type PlanDraft,
   type PlanDraftEntry,
@@ -174,7 +175,8 @@ function PlanDraftCard({ content }: { content: string }) {
           resolutions.push(null);
           continue;
         }
-        const key = entry.exerciseName.toLowerCase();
+        // Non-atomic by design: customs are created before createRoutine runs, so a routine failure leaves user-approved customs without a routine.
+        const key = normalizeExerciseName(entry.exerciseName);
         let id = createdIds.get(key);
         if (!id) {
           const created = await createCustomExercise(db, {

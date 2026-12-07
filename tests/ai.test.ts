@@ -38,6 +38,7 @@ test('endpoint URL normalization handles pasted variants', () => {
   assert.equal(normalizeEndpointUrl('https://api.openai.com/v1/chat/completions'), 'https://api.openai.com/v1/chat/completions');
   assert.equal(normalizeEndpointUrl('http://localhost:11434/v1'), 'http://localhost:11434/v1/chat/completions');
   assert.equal(normalizeEndpointUrl('  https://api.openai.com/v1/  '), 'https://api.openai.com/v1/chat/completions');
+  assert.equal(normalizeEndpointUrl('   '), '');
 });
 
 test('blank fields and blank key are rejected without echoing input', async () => {
@@ -157,6 +158,19 @@ test('coach context snapshot is capped and shaped', async (t) => {
   assert.ok(!JSON.stringify(ctx).includes('archivedAt'));
 });
 
+test('coach context caps routines at the 20 most recent', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const exercise = await createCustomExercise(db, customInput());
+  for (let i = 0; i < 21; i += 1) {
+    await createRoutine(db, workoutRoutineInput(`Routine ${i}`, exercise.id));
+  }
+  const ctx = await buildCoachContext(db);
+  assert.equal(ctx.routines.length, 20);
+});
+
 test('chat client posts OpenAI-compatible body and maps failures', async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {
@@ -194,6 +208,11 @@ test('chat client posts OpenAI-compatible body and maps failures', async (t) => 
 
   stubFetch(() => {
     throw new TypeError('fetch failed');
+  });
+  await assert.rejects(sendCoachMessage(input), /offline/);
+
+  stubFetch(() => {
+    throw new Error('some opaque runtime failure');
   });
   await assert.rejects(sendCoachMessage(input), /offline/);
 

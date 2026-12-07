@@ -27,10 +27,9 @@ export async function sendCoachMessage(input: {
       if ((error as { name?: string } | null)?.name === 'AbortError' || controller.signal.aborted) {
         throw new Error('The request timed out. Try again.');
       }
-      if (error instanceof TypeError) {
-        throw new Error('You appear to be offline. Your message is kept — try again when connected.');
-      }
-      throw error;
+      // Any fetch throw here means no HTTP response arrived (offline, DNS, TLS,
+      // CORS, or an opaque runtime error), so it maps to the offline message.
+      throw new Error('You appear to be offline. Your message is kept — try again when connected.');
     }
     if (!response.ok) {
       if (response.status === 401) {

@@ -37,7 +37,8 @@ export async function buildCoachContext(db: SQLiteDatabase): Promise<CoachContex
   ]);
 
   const routines: CoachRoutineSnapshot[] = [];
-  for (const summary of routineSummaries) {
+  // listRoutines is newest-first (ORDER BY updated_at DESC); cap like workouts.
+  for (const summary of routineSummaries.slice(0, 20)) {
     const full = await getRoutineById(db, summary.id);
     if (!full) continue;
     routines.push({
