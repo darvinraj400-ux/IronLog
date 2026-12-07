@@ -323,7 +323,7 @@ export function WorkoutSession({ workout, onChanged }: WorkoutSessionProps) {
                 </Pressable>
               </View>
               {prLabel ? (
-                <ThemedText themeColor="accent" accessibilityRole="alert">
+                <ThemedText themeColor="accentSecondary" accessibilityRole="alert">
                   {prLabel}
                 </ThemedText>
               ) : null}

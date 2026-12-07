@@ -1,4 +1,4 @@
-import type { PropsWithChildren } from 'react';
+import type { PropsWithChildren, ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -9,9 +9,10 @@ type ScreenProps = PropsWithChildren<{
   title: string;
   description?: string;
   onBack?: () => void;
+  hero?: ReactNode;
 }>;
 
-export function Screen({ title, description, onBack, children }: ScreenProps) {
+export function Screen({ title, description, onBack, hero, children }: ScreenProps) {
   return (
     <SafeAreaView edges={['top', 'left', 'right']} style={styles.safeArea}>
       <ScrollView
@@ -29,8 +30,12 @@ export function Screen({ title, description, onBack, children }: ScreenProps) {
             </ThemedText>
           </Pressable>
         ) : null}
-        <ThemedText type="title">{title}</ThemedText>
-        {description ? <ThemedText themeColor="textSecondary">{description}</ThemedText> : null}
+        {hero ?? (
+          <>
+            <ThemedText type="title">{title}</ThemedText>
+            {description ? <ThemedText themeColor="textSecondary">{description}</ThemedText> : null}
+          </>
+        )}
         {children}
       </ScrollView>
     </SafeAreaView>

@@ -6,6 +6,8 @@ import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
 import { ThemedText } from '@/components/themed-text';
 import { AppButton } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
+import { GradientHero } from '@/components/ui/hero';
+import { RowIcon } from '@/components/ui/row-icon';
 import { Screen } from '@/components/ui/screen';
 import { WorkoutSession } from '@/components/workout-session';
 import { Colors, Spacing } from '@/constants/theme';
@@ -92,17 +94,23 @@ export default function WorkoutScreen() {
 
   if (workout === null) {
     return (
-      <Screen title="Workout" description="Start empty or from a routine.">
+      <Screen
+        title="Workout"
+        description="Start empty or from a routine."
+        hero={
+          <GradientHero title="Workout" description="Start empty or from a routine.">
+            <AppButton
+              label={busy ? 'Starting…' : 'Start empty workout'}
+              disabled={busy}
+              onPress={() => void runGuarded(() => startEmptyWorkout(db).then(() => undefined))}
+            />
+          </GradientHero>
+        }>
         {error ? (
           <ThemedText themeColor="danger" accessibilityRole="alert">
             {error}
           </ThemedText>
         ) : null}
-        <AppButton
-          label={busy ? 'Starting…' : 'Start empty workout'}
-          disabled={busy}
-          onPress={() => void runGuarded(() => startEmptyWorkout(db).then(() => undefined))}
-        />
         {(routines?.length ?? 0) > 0 ? (
           <>
             <ThemedText type="subtitle">Or start from a routine</ThemedText>
@@ -116,12 +124,15 @@ export default function WorkoutScreen() {
                   void runGuarded(() => startWorkoutFromRoutine(db, routine.id).then(() => undefined))
                 }
                 style={({ pressed }) => pressed && styles.pressed}>
-                <Card>
-                  <ThemedText style={styles.rowName}>{routine.name}</ThemedText>
-                  <ThemedText type="small" themeColor="textSecondary">
-                    {routine.exerciseCount} {routine.exerciseCount === 1 ? 'exercise' : 'exercises'} ·{' '}
-                    {routine.totalSets} {routine.totalSets === 1 ? 'set' : 'sets'}
-                  </ThemedText>
+                <Card style={styles.row}>
+                  <RowIcon name="fitness-center" tone="primary" />
+                  <View style={styles.rowText}>
+                    <ThemedText style={styles.rowName}>{routine.name}</ThemedText>
+                    <ThemedText type="small" themeColor="textSecondary">
+                      {routine.exerciseCount} {routine.exerciseCount === 1 ? 'exercise' : 'exercises'} ·{' '}
+                      {routine.totalSets} {routine.totalSets === 1 ? 'set' : 'sets'}
+                    </ThemedText>
+                  </View>
                 </Card>
               </Pressable>
             ))}
@@ -140,7 +151,13 @@ export default function WorkoutScreen() {
   return (
     <Screen
       title={workout.name}
-      description={`Workout in progress · ${completedSets}/${totalSets} sets`}>
+      description={`Workout in progress · ${completedSets}/${totalSets} sets`}
+      hero={
+        <GradientHero
+          title={workout.name}
+          description={`Workout in progress · ${completedSets}/${totalSets} sets`}
+        />
+      }>
       <WorkoutSession workout={workout} onChanged={loadWorkout} />
     </Screen>
   );
@@ -153,6 +170,15 @@ const styles = StyleSheet.create({
   },
   pressed: {
     opacity: 0.82,
+  },
+  row: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    gap: Spacing.two,
+  },
+  rowText: {
+    flex: 1,
+    gap: Spacing.half,
   },
   rowName: {
     fontWeight: 600,
