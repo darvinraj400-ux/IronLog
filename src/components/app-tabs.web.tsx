@@ -21,6 +21,7 @@ const tabIcons: Record<string, keyof typeof MaterialIcons.glyphMap> = {
   Exercises: 'library-books',
   History: 'history',
   Settings: 'settings',
+  Coach: 'smart-toy',
 };
 
 export default function AppTabs() {
@@ -42,6 +43,9 @@ export default function AppTabs() {
           </TabTrigger>
           <TabTrigger name="settings" href="/settings" asChild>
             <TabButton>Settings</TabButton>
+          </TabTrigger>
+          <TabTrigger name="coach" href="/coach" asChild>
+            <TabButton>Coach</TabButton>
           </TabTrigger>
         </CustomTabList>
       </TabList>
