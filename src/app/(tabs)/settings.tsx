@@ -1,5 +1,5 @@
 import { useSQLiteContext } from 'expo-sqlite';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform, Share, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
@@ -16,6 +16,22 @@ import {
   previewBackup,
   type ImportSummary,
 } from '@/database/backup';
+import {
+  clearEndpointConfig,
+  getEndpointConfig,
+  readEndpointKey,
+  saveEndpointConfig,
+} from '@/ai/endpoint-config';
+
+const CHAT_COMPLETIONS_SUFFIX = '/chat/completions';
+
+function toModelsUrl(baseUrl: string): string {
+  const trimmed = baseUrl.trim().replace(/\/+$/, '');
+  const origin = trimmed.endsWith(CHAT_COMPLETIONS_SUFFIX)
+    ? trimmed.slice(0, -CHAT_COMPLETIONS_SUFFIX.length)
+    : trimmed;
+  return `${origin.replace(/\/+$/, '')}/models`;
+}
 
 export default function SettingsScreen() {
   const db = useSQLiteContext();
@@ -28,6 +44,120 @@ export default function SettingsScreen() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
+
+  const [aiBaseUrl, setAiBaseUrl] = useState('');
+  const [aiModel, setAiModel] = useState('');
+  const [aiKeyInput, setAiKeyInput] = useState('');
+  const [aiSavedKeyLast4, setAiSavedKeyLast4] = useState<string | null>(null);
+  const [aiPersisted, setAiPersisted] = useState<boolean | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiStatus, setAiStatus] = useState<string | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
+  const aiBusyRef = useRef(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const config = await getEndpointConfig();
+        if (cancelled) return;
+        setAiBaseUrl(config.baseUrl);
+        setAiModel(config.model);
+        setAiPersisted(config.persisted);
+        if (config.hasKey) {
+          const key = await readEndpointKey();
+          if (!cancelled) setAiSavedKeyLast4(key ? key.slice(-4) : null);
+        }
+      } catch {
+        // The section stays usable with empty fields.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function runAiGuarded(operation: () => Promise<void>) {
+    if (aiBusyRef.current) return;
+    aiBusyRef.current = true;
+    setAiBusy(true);
+    setAiError(null);
+    try {
+      await operation();
+    } catch (err: unknown) {
+      setAiStatus(null);
+      setAiError(err instanceof Error ? err.message : 'The AI endpoint could not be saved.');
+    } finally {
+      aiBusyRef.current = false;
+      setAiBusy(false);
+    }
+  }
+
+  async function refreshAiSavedKey() {
+    const key = await readEndpointKey();
+    setAiSavedKeyLast4(key ? key.slice(-4) : null);
+  }
+
+  async function handleAiSave() {
+    await runAiGuarded(async () => {
+      // Keep the stored key when the field is left blank so editing the
+      // URL or model does not force re-typing it. The full key is never rendered.
+      const key = aiKeyInput.trim().length > 0 ? aiKeyInput : ((await readEndpointKey()) ?? '');
+      await saveEndpointConfig({ baseUrl: aiBaseUrl, model: aiModel, key });
+      const config = await getEndpointConfig();
+      setAiBaseUrl(config.baseUrl);
+      setAiModel(config.model);
+      setAiPersisted(config.persisted);
+      setAiKeyInput('');
+      await refreshAiSavedKey();
+      setAiStatus('Saved.');
+    });
+  }
+
+  async function handleAiClear() {
+    await runAiGuarded(async () => {
+      await clearEndpointConfig();
+      setAiBaseUrl('');
+      setAiModel('');
+      setAiKeyInput('');
+      setAiSavedKeyLast4(null);
+      setAiStatus('Cleared.');
+    });
+  }
+
+  async function handleAiTest() {
+    await runAiGuarded(async () => {
+      const baseUrl = aiBaseUrl.trim();
+      const key = aiKeyInput.trim().length > 0 ? aiKeyInput : ((await readEndpointKey()) ?? '');
+      if (!baseUrl || !key) {
+        throw new Error('Save the endpoint details first, then test the connection.');
+      }
+      let modelsUrl: string;
+      try {
+        modelsUrl = toModelsUrl(baseUrl);
+        // Throws on malformed URLs before any request is made.
+        new URL(modelsUrl);
+      } catch {
+        throw new Error("That base URL doesn't look valid. Check it and try again.");
+      }
+      let response: Response;
+      try {
+        response = await fetch(modelsUrl, { headers: { Authorization: `Bearer ${key}` } });
+      } catch {
+        throw new Error('Could not reach the endpoint. Check the base URL and try again.');
+      }
+      if (response.ok) {
+        setAiStatus('Connected.');
+        return;
+      }
+      if (response.status === 401 || response.status === 403) {
+        throw new Error('The endpoint rejected the API key. Check the key and try again.');
+      }
+      throw new Error(
+        `The endpoint returned status ${response.status}. Check the base URL and try again.`,
+      );
+    });
+  }
 
   async function runGuarded(operation: () => Promise<void>) {
     if (busyRef.current) return;
@@ -213,6 +343,73 @@ export default function SettingsScreen() {
           </ThemedText>
         </Card>
       ) : null}
+
+      <View style={styles.sectionHeader}>
+        <RowIcon name="smart-toy" tone="primary" />
+        <ThemedText type="subtitle">AI coach</ThemedText>
+      </View>
+      <ThemedText themeColor="textSecondary">
+        Your training data only ever goes to this endpoint.
+      </ThemedText>
+      {aiPersisted === false ? (
+        <ThemedText themeColor="textSecondary">
+          Secure storage isn&apos;t available here, so the key is kept for this session only.
+        </ThemedText>
+      ) : null}
+      <Card>
+        <AppTextInput
+          label="Base URL"
+          accessibilityLabel="AI base URL"
+          placeholder="https://api.openai.com/v1"
+          value={aiBaseUrl}
+          onChangeText={setAiBaseUrl}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+        />
+        <AppTextInput
+          label="Model"
+          accessibilityLabel="AI model"
+          placeholder="gpt-4o-mini"
+          value={aiModel}
+          onChangeText={setAiModel}
+          autoCapitalize="none"
+          autoCorrect={false}
+        />
+        {aiSavedKeyLast4 ? (
+          <ThemedText themeColor="textSecondary">Saved ····{aiSavedKeyLast4}</ThemedText>
+        ) : null}
+        <AppTextInput
+          label="API key"
+          accessibilityLabel="AI API key"
+          placeholder={aiSavedKeyLast4 ? 'Enter a new key to replace it' : 'API key'}
+          value={aiKeyInput}
+          onChangeText={setAiKeyInput}
+          autoCapitalize="none"
+          autoCorrect={false}
+          secureTextEntry
+        />
+        <AppButton
+          label={aiBusy ? 'Working…' : 'Save'}
+          disabled={aiBusy}
+          onPress={() => void handleAiSave()}
+        />
+        <AppButton
+          label="Test connection"
+          variant="secondary"
+          disabled={aiBusy}
+          onPress={() => void handleAiTest()}
+        />
+        <AppButton label="Clear" variant="danger" disabled={aiBusy} onPress={() => void handleAiClear()} />
+      </Card>
+
+      {aiError ? (
+        <ThemedText themeColor="danger" accessibilityRole="alert">
+          {aiError}
+        </ThemedText>
+      ) : null}
+
+      {aiStatus ? <ThemedText themeColor="textSecondary">{aiStatus}</ThemedText> : null}
     </Screen>
   );
 }
