@@ -11,6 +11,7 @@ import {
   saveEndpointConfig,
 } from '../src/ai/endpoint-config.ts';
 import { buildCoachContext } from '../src/ai/coach-context.ts';
+import { sendCoachMessage } from '../src/ai/coach-client.ts';
 import { migrateDatabase } from '../src/database/migrations.ts';
 import {
   createCustomExercise,
@@ -152,4 +153,62 @@ test('coach context snapshot is capped and shaped', async (t) => {
   assert.equal(ctx.bests[0]?.exerciseName, exercise.name);
   assert.equal(ctx.bests[0]?.summary, describeBests(bests).join(', '));
   assert.ok(!JSON.stringify(ctx).includes('archivedAt'));
+});
+
+test('chat client posts OpenAI-compatible body and maps failures', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const stubFetch = (handler: (url: string, init: RequestInit) => unknown) => {
+    globalThis.fetch = (async (url: any, init: any) => handler(String(url), init)) as typeof fetch;
+  };
+  const input = {
+    url: 'https://x/v1/chat/completions',
+    model: 'm',
+    key: 'k',
+    system: 's',
+    messages: [{ role: 'user' as const, content: 'q' }],
+  };
+
+  let capturedUrl = '';
+  let capturedInit: RequestInit = {};
+  stubFetch((url, init) => {
+    capturedUrl = url;
+    capturedInit = init;
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'hi' } }] }) };
+  });
+  assert.equal(await sendCoachMessage(input), 'hi');
+  assert.equal(capturedUrl, 'https://x/v1/chat/completions');
+  const headers = new Headers(capturedInit.headers as HeadersInit);
+  assert.equal(headers.get('Authorization'), 'Bearer k');
+  assert.equal(capturedInit.method, 'POST');
+  const body = JSON.parse(String(capturedInit.body));
+  assert.equal(body.model, 'm');
+  assert.deepEqual(body.messages, [
+    { role: 'system', content: 's' },
+    { role: 'user', content: 'q' },
+  ]);
+
+  stubFetch(() => {
+    throw new TypeError('fetch failed');
+  });
+  await assert.rejects(sendCoachMessage(input), /offline/);
+
+  stubFetch(() => ({ ok: false, status: 401, json: async () => ({}) }));
+  await assert.rejects(sendCoachMessage(input), /rejected/);
+
+  stubFetch(() => ({ ok: false, status: 429, json: async () => ({}) }));
+  await assert.rejects(sendCoachMessage(input), /rate-limited/);
+
+  stubFetch(() => ({ ok: false, status: 500, json: async () => ({}) }));
+  await assert.rejects(sendCoachMessage(input), /HTTP 500/);
+
+  stubFetch(() => ({ ok: true, status: 200, json: async () => ({ choices: [] }) }));
+  await assert.rejects(sendCoachMessage(input), /not usable/);
+
+  stubFetch(() => {
+    throw new DOMException('The operation was aborted.', 'AbortError');
+  });
+  await assert.rejects(sendCoachMessage(input), /timed out/);
 });
