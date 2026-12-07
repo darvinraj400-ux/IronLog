@@ -58,6 +58,21 @@ test('polish primitives wire the token ramp with safe fallbacks', () => {
   assert.match(rowIcon, /height: 40/, 'row icon box has a fixed size');
 });
 
+test('background has ambient depth tokens and card shadow', () => {
+  const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+  const theme = readFileSync(join(root, 'src', 'constants', 'theme.ts'), 'utf8');
+  assert.match(theme, /ambientFrom: '[^']+'/, 'ambient gradient start is missing');
+  assert.match(theme, /ambientTo: '[^']+'/, 'ambient gradient end is missing');
+  assert.match(theme, /background: '#14181B'/, 'dark background stays lifted');
+  assert.match(theme, /backgroundElement: '#20262B'/, 'dark surface stays lifted');
+  const card = readFileSync(join(root, 'src', 'components', 'ui', 'card.tsx'), 'utf8');
+  assert.match(card, /shadowOpacity/, 'card casts a shadow on iOS/web');
+  assert.match(card, /elevation/, 'card casts a shadow on Android');
+  const screen = readFileSync(join(root, 'src', 'components', 'ui', 'screen.tsx'), 'utf8');
+  assert.match(screen, /LinearGradient/, 'screens render the ambient glow');
+  assert.match(screen, /pointerEvents="none"|pointerEvents=\{"none"\}/, 'glow never steals touches');
+});
+
 test('decorative icons hide from assistive tech and hold their size', () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), '..');
   const rowIcon = readFileSync(join(root, 'src', 'components', 'ui', 'row-icon.tsx'), 'utf8');
