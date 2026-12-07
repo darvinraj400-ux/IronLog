@@ -64,17 +64,32 @@ data model; only plan generation benefits from writing into the library.
 - System prompt encodes the seven roles + "cite the user's data" +
   plan-output format: a fenced `ironlog-plan` JSON block
   `{name, entries: [{exerciseName, targetSets, ...}]}`.
-- Chat screen: message list, pending/busy states, retry on failure,
-  friendly errors (offline, 401, timeout), empty state suggesting
-  first questions. In-memory history.
+- Chat screen: sixth tab ("Coach") beside Home/Workout; message list,
+  pending/busy states, retry on failure, friendly errors (offline, 401,
+  timeout), empty state suggesting first questions, minimal goals
+  add/remove list. In-memory history.
 - Apply-as-draft: detect `ironlog-plan` block → Validate (unknown
   exercises flagged, user maps or drops them) → preview → confirm →
-  `createRoutine`. Reuses the existing routine editor for edits.
+  `createRoutine`, then land in the routine editor with the draft open.
+  Reuses the existing routine editor for edits.
 - Goals: one small `goals` table via additive migration
   `(id, text, target_date, created_at)`; Progress Coach reads it.
   Only schema addition; no existing tables touched.
 - Cost guardrails: snapshot capped, model name shown per reply,
   no background/per-message auto-calls.
+- Calls from builder check (my decisions, correct me): endpoint fields
+  (base URL, model) live in SecureStore alongside the key — one storage
+  layer, no new table, no new dep; fields start empty with placeholder
+  hints (no vendor prefill); base URL normalized (trailing slashes
+  stripped, `/chat/completions` appended unless present).
+- Plan exercise matching: normalized compare (case/space/punctuation
+  insensitive) against the library; unknown names offer create-as-custom
+  (reuses `createCustomExercise`) or drop, chosen per item in preview.
+- Goals UI: minimal add/remove list inside the Coach screen; snapshot
+  reads the `goals` table. No separate goals screen in v1.
+- Web: SecureStore with graceful fallback checked against current Expo
+  docs during planning; offline detected via fetch failure only (no new
+  dep for connectivity checks).
 
 ## Left to the builder
 Exact snapshot caps, prompt wording, plan-JSON schema details, message
