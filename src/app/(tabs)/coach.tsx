@@ -1,11 +1,18 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { buildCoachContext, type CoachContext } from '@/ai/coach-context';
 import { getEndpointConfig, readEndpointKey, type EndpointConfig } from '@/ai/endpoint-config';
 import { sendCoachMessage } from '@/ai/coach-client';
+import {
+  buildRoutineInput,
+  matchExerciseName,
+  parseIronlogPlan,
+  type PlanDraft,
+  type PlanDraftEntry,
+} from '@/ai/plan';
 import { ThemedText } from '@/components/themed-text';
 import { AppButton } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -14,6 +21,8 @@ import { Screen } from '@/components/ui/screen';
 import { AppTextInput } from '@/components/ui/text-input';
 import { Colors, Spacing } from '@/constants/theme';
 import { addGoal, listGoals, removeGoal, type Goal } from '@/database/goals-repository';
+import { createCustomExercise, listActiveExercises, type Exercise } from '@/database/exercise-repository';
+import { createRoutine } from '@/database/routine-repository';
 
 type ChatMessage = { role: 'user' | 'assistant'; content: string };
 
@@ -66,6 +75,195 @@ function formatSnapshot(context: CoachContext): string {
     }`,
   );
   return lines.join('\n');
+}
+
+function formatPlanEntry(entry: PlanDraftEntry): string {
+  const parts = [`${entry.targetSets} ${entry.targetSets === 1 ? 'set' : 'sets'}`];
+  if (entry.targetRepsMin != null && entry.targetRepsMax != null) {
+    parts.push(
+      entry.targetRepsMin === entry.targetRepsMax
+        ? `${entry.targetRepsMin} reps`
+        : `${entry.targetRepsMin}–${entry.targetRepsMax} reps`,
+    );
+  } else if (entry.targetRepsMax != null) {
+    parts.push(`${entry.targetRepsMax} reps`);
+  } else if (entry.targetRepsMin != null) {
+    parts.push(`${entry.targetRepsMin}+ reps`);
+  }
+  if (entry.targetWeightKg != null) parts.push(`${entry.targetWeightKg} kg`);
+  if (entry.restSeconds != null) parts.push(`rest ${entry.restSeconds}s`);
+  if (entry.notes) parts.push(entry.notes);
+  return parts.join(' · ');
+}
+
+function toLibraryError(err: unknown): string {
+  return err instanceof Error ? err.message : 'Could not load exercises.';
+}
+
+function PlanDraftCard({ content }: { content: string }) {
+  const db = useSQLiteContext();
+  const draft = useMemo<PlanDraft | null>(() => {
+    try {
+      return parseIronlogPlan(content);
+    } catch {
+      return null;
+    }
+  }, [content]);
+  const [library, setLibrary] = useState<Exercise[] | null>(null);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
+  const [choices, setChoices] = useState<Record<number, 'create' | 'drop'>>({});
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+
+  const loadLibrary = useCallback(async () => {
+    try {
+      const rows = await listActiveExercises(db);
+      setLibrary(rows);
+      setLibraryError(null);
+    } catch (err: unknown) {
+      setLibraryError(toLibraryError(err));
+    }
+  }, [db]);
+
+  useEffect(() => {
+    if (!draft) return;
+    let cancelled = false;
+    void listActiveExercises(db).then(
+      (rows) => {
+        if (cancelled) return;
+        setLibrary(rows);
+        setLibraryError(null);
+      },
+      (err: unknown) => {
+        if (cancelled) return;
+        setLibraryError(toLibraryError(err));
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [db, draft]);
+
+  if (!draft) return null;
+
+  const rows = draft.entries.map((entry, index) => {
+    const match = library ? matchExerciseName(entry.exerciseName, library) : null;
+    return { entry, index, match };
+  });
+  const keptCount = rows.filter(
+    (row) => row.match !== null || (choices[row.index] ?? 'drop') === 'create',
+  ).length;
+  const confirmDisabled = library === null || confirmBusy || keptCount === 0;
+
+  async function handleConfirm() {
+    if (confirmDisabled || !draft) return;
+    setConfirmBusy(true);
+    setConfirmError(null);
+    try {
+      const fresh = await listActiveExercises(db);
+      setLibrary(fresh);
+      const createdIds = new Map<string, string>();
+      const resolutions: (string | null)[] = [];
+      for (const [index, entry] of draft.entries.entries()) {
+        const matched = matchExerciseName(entry.exerciseName, fresh);
+        if (matched) {
+          resolutions.push(matched.id);
+          continue;
+        }
+        if ((choices[index] ?? 'drop') !== 'create') {
+          resolutions.push(null);
+          continue;
+        }
+        const key = entry.exerciseName.toLowerCase();
+        let id = createdIds.get(key);
+        if (!id) {
+          const created = await createCustomExercise(db, {
+            name: entry.exerciseName,
+            muscleGroup: 'General',
+            equipment: 'General',
+            movementPattern: 'General',
+            description: 'Added from a coach suggestion.',
+          });
+          createdIds.set(key, created.id);
+          id = created.id;
+        }
+        resolutions.push(id);
+      }
+      const routine = await createRoutine(db, buildRoutineInput(draft, resolutions));
+      router.push({ pathname: '/routines/[id]/edit', params: { id: routine.id } });
+    } catch (err: unknown) {
+      setConfirmError(err instanceof Error ? err.message : 'Could not save the routine.');
+    } finally {
+      setConfirmBusy(false);
+    }
+  }
+
+  return (
+    <View style={styles.planCard}>
+      <ThemedText type="smallBold">Apply as draft: {draft.name}</ThemedText>
+      {library === null ? (
+        <ActivityIndicator color={Colors.dark.accent} />
+      ) : (
+        rows.map((row) => {
+          const matchedName = row.match
+            ? (library.find((exercise) => exercise.id === row.match?.id)?.name ?? row.entry.exerciseName)
+            : null;
+          const choice = choices[row.index] ?? 'drop';
+          return (
+            <View key={row.index} style={styles.planEntry}>
+              <ThemedText>
+                {row.entry.exerciseName} · {formatPlanEntry(row.entry)}
+              </ThemedText>
+              {matchedName ? (
+                <ThemedText type="small" themeColor="textSecondary">
+                  Matched: {matchedName}
+                </ThemedText>
+              ) : (
+                <>
+                  <ThemedText type="small" themeColor="textSecondary">
+                    Unknown exercise — create it or drop it.
+                  </ThemedText>
+                  <View style={styles.planChoices}>
+                    <AppButton
+                      label={`Create "${row.entry.exerciseName}" as custom`}
+                      variant={choice === 'create' ? 'primary' : 'secondary'}
+                      onPress={() => setChoices((current) => ({ ...current, [row.index]: 'create' }))}
+                    />
+                    <AppButton
+                      label="Drop"
+                      variant={choice === 'drop' ? 'primary' : 'secondary'}
+                      onPress={() => setChoices((current) => ({ ...current, [row.index]: 'drop' }))}
+                    />
+                  </View>
+                </>
+              )}
+            </View>
+          );
+        })
+      )}
+      {libraryError ? (
+        <>
+          <ThemedText themeColor="danger" accessibilityRole="alert">
+            {libraryError}
+          </ThemedText>
+          <AppButton label="Retry" variant="secondary" onPress={() => void loadLibrary()} />
+        </>
+      ) : null}
+      <ThemedText type="small" themeColor="textSecondary">
+        {keptCount} of {draft.entries.length} kept.
+      </ThemedText>
+      {confirmError ? (
+        <ThemedText themeColor="danger" accessibilityRole="alert">
+          {confirmError}
+        </ThemedText>
+      ) : null}
+      <AppButton
+        label={confirmBusy ? 'Saving…' : 'Save as routine'}
+        disabled={confirmDisabled}
+        onPress={() => void handleConfirm()}
+      />
+    </View>
+  );
 }
 
 export default function CoachScreen() {
@@ -224,9 +422,12 @@ export default function CoachScreen() {
                   <ThemedText style={styles.messageText}>{message.content}</ThemedText>
                 </View>
                 {message.role === 'assistant' ? (
-                  <ThemedText type="small" themeColor="textSecondary">
-                    via {config.model}
-                  </ThemedText>
+                  <>
+                    <ThemedText type="small" themeColor="textSecondary">
+                      via {config.model}
+                    </ThemedText>
+                    <PlanDraftCard content={message.content} />
+                  </>
                 ) : null}
               </Card>
             ))
@@ -361,5 +562,17 @@ const styles = StyleSheet.create({
   },
   removeButton: {
     minHeight: 44,
+  },
+  planCard: {
+    gap: Spacing.two,
+    marginTop: Spacing.two,
+  },
+  planEntry: {
+    gap: Spacing.one,
+  },
+  planChoices: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
   },
 });

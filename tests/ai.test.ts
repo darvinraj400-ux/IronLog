@@ -12,9 +12,11 @@ import {
 } from '../src/ai/endpoint-config.ts';
 import { buildCoachContext } from '../src/ai/coach-context.ts';
 import { sendCoachMessage } from '../src/ai/coach-client.ts';
+import { matchExerciseName, parseIronlogPlan, buildRoutineInput } from '../src/ai/plan.ts';
 import { migrateDatabase } from '../src/database/migrations.ts';
 import {
   createCustomExercise,
+  listActiveExercises,
   type CustomExerciseInput,
 } from '../src/database/exercise-repository.ts';
 import {
@@ -211,4 +213,29 @@ test('chat client posts OpenAI-compatible body and maps failures', async (t) => 
     throw new DOMException('The operation was aborted.', 'AbortError');
   });
   await assert.rejects(sendCoachMessage(input), /timed out/);
+});
+
+test('plan parse matches library and never auto-resolves unknowns', () => {
+  assert.throws(() => parseIronlogPlan('no block here'), /no usable plan/);
+  assert.throws(() => parseIronlogPlan('```ironlog-plan\nnot json\n```'), /no usable plan/);
+  const draft = parseIronlogPlan('```ironlog-plan\n{"name":"P","entries":[{"exerciseName":"Bench Press","targetSets":3}]}\n```');
+  assert.equal(matchExerciseName('  bench-press!! ', [{ id: 'e1', name: 'Bench Press' }])?.id, 'e1');
+  assert.equal(matchExerciseName('Made Up Lift', [{ id: 'e1', name: 'Bench Press' }]), null);
+});
+
+test('plan draft builds a RoutineInput that createRoutine accepts', async (t) => {
+  const { db, sqlite } = createTestDatabase();
+  t.after(() => sqlite.close());
+  await migrateDatabase(db);
+  await seedExercises(db);
+  const library = await listActiveExercises(db);
+  const draft = parseIronlogPlan(
+    '```ironlog-plan\n{"name":"P","entries":[{"exerciseName":"Bench Press","targetSets":3},{"exerciseName":"Made Up Lift","targetSets":2}]}\n```',
+  );
+  const resolutions = draft.entries.map((entry) => matchExerciseName(entry.exerciseName, library)?.id ?? null);
+  assert.ok(resolutions[0]);
+  assert.equal(resolutions[1], null);
+  const routine = await createRoutine(db, buildRoutineInput(draft, [resolutions[0], null]));
+  assert.equal(routine.name, 'P');
+  assert.equal(routine.entries.length, 1);
 });
