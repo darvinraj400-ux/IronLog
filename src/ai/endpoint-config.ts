@@ -1,0 +1,106 @@
+import type * as SecureStore from 'expo-secure-store';
+
+const BASE_URL_KEY = 'ironlog.ai.baseUrl';
+const MODEL_KEY = 'ironlog.ai.model';
+const KEY_KEY = 'ironlog.ai.key';
+
+const CHAT_COMPLETIONS_SUFFIX = '/chat/completions';
+
+export interface EndpointConfig {
+  baseUrl: string;
+  model: string;
+  hasKey: boolean;
+  persisted: boolean;
+}
+
+// SecureStore is unavailable on web (and under plain node); fall back to
+// module memory so the key still works for the session without persistence.
+const memory = new Map<string, string>();
+let secureStore: typeof SecureStore | null | undefined;
+
+async function secureStoreAvailable(): Promise<boolean> {
+  if (secureStore === undefined) {
+    try {
+      const module = await import('expo-secure-store');
+      secureStore = (await module.isAvailableAsync()) ? module : null;
+    } catch {
+      secureStore = null;
+    }
+  }
+  return secureStore !== null;
+}
+
+async function readItem(key: string): Promise<string | null> {
+  if (await secureStoreAvailable()) {
+    return secureStore!.getItemAsync(key);
+  }
+  return memory.get(key) ?? null;
+}
+
+async function writeItem(key: string, value: string): Promise<void> {
+  if (await secureStoreAvailable()) {
+    await secureStore!.setItemAsync(key, value);
+    return;
+  }
+  memory.set(key, value);
+}
+
+async function removeItem(key: string): Promise<void> {
+  if (await secureStoreAvailable()) {
+    await secureStore!.deleteItemAsync(key);
+    return;
+  }
+  memory.delete(key);
+}
+
+export function normalizeEndpointUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (trimmed.endsWith(CHAT_COMPLETIONS_SUFFIX)) {
+    return trimmed;
+  }
+  return `${trimmed}${CHAT_COMPLETIONS_SUFFIX}`;
+}
+
+export async function getEndpointConfig(): Promise<EndpointConfig> {
+  const [baseUrl, model, key] = await Promise.all([
+    readItem(BASE_URL_KEY),
+    readItem(MODEL_KEY),
+    readItem(KEY_KEY),
+  ]);
+  return {
+    baseUrl: baseUrl ?? '',
+    model: model ?? '',
+    hasKey: (key ?? '').length > 0,
+    persisted: await secureStoreAvailable(),
+  };
+}
+
+export async function saveEndpointConfig(input: {
+  baseUrl: string;
+  model: string;
+  key: string;
+}): Promise<void> {
+  // Error messages name the field, never the value, so secrets can't leak.
+  if (!input.baseUrl.trim()) {
+    throw new Error('Enter a base URL for the AI endpoint.');
+  }
+  if (!input.model.trim()) {
+    throw new Error('Enter a model name for the AI endpoint.');
+  }
+  if (!input.key.trim()) {
+    throw new Error('Enter an API key for the AI endpoint.');
+  }
+  await Promise.all([
+    writeItem(BASE_URL_KEY, normalizeEndpointUrl(input.baseUrl)),
+    writeItem(MODEL_KEY, input.model.trim()),
+    writeItem(KEY_KEY, input.key),
+  ]);
+}
+
+export async function clearEndpointConfig(): Promise<void> {
+  await Promise.all([removeItem(BASE_URL_KEY), removeItem(MODEL_KEY), removeItem(KEY_KEY)]);
+}
+
+export async function readEndpointKey(): Promise<string | null> {
+  return readItem(KEY_KEY);
+}
