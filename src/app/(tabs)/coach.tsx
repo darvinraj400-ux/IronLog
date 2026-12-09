@@ -13,10 +13,11 @@ import {
 import { sendCoachMessage } from '@/ai/coach-client';
 import { extractSource } from '@/ai/extract';
 import {
+  buildGroundedPrompt,
   buildResearchQuery,
   citeSources,
-  formatSourcesBlock,
   searchTavily,
+  UNVERIFIED_RULE,
   type WebSource,
 } from '@/ai/research';
 import {
@@ -39,10 +40,6 @@ import { createCustomExercise, listActiveExercises, type Exercise } from '@/data
 import { createRoutine } from '@/database/routine-repository';
 
 type ChatMessage = { role: 'user' | 'assistant'; content: string; sources?: WebSource[] };
-
-const CITATION_RULE =
-  'Factual claims must cite [n] from ## Web sources; if the sources don\'t cover it, say so.';
-const UNVERIFIED_RULE = 'State explicitly that this answer is unverified.';
 
 const SYSTEM_PROMPT = `You are IronLog's personal AI fitness coach. You serve seven roles in one conversation:
 1. Trainer — personalized workout plans built from the user's training history and goals.
@@ -385,7 +382,9 @@ export default function CoachScreen() {
               key: researchKeys.tavilyKey,
               query: buildResearchQuery(text, goals?.[0]?.text ?? null),
             });
-            system += `\n\n${formatSourcesBlock(sources)}\n${CITATION_RULE}`;
+            const grounded = buildGroundedPrompt(sources);
+            if (grounded.notice) setResearchNotice(grounded.notice);
+            system += grounded.systemAddition;
           } catch (err: unknown) {
             const detail = err instanceof Error ? err.message : 'Research failed.';
             setResearchNotice(`${detail} This answer is unverified.`);

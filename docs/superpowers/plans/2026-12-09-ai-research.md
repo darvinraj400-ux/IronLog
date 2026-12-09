@@ -26,7 +26,7 @@
 - Tavily request body contains the query text only — never snapshot/history/goals beyond the single goal line; pinned by Task 2 tests asserting the captured body has no training terms.
 - Firecrawl fetches only URLs from that message's injected result set — a model-emitted outside URL is never fetched; pinned by Task 3 tests asserting no fetch for non-allowlisted URLs.
 - Out-of-range or hallucinated citation numbers are dropped from the Sources card, never shown as sources; pinned by Task 2 citation tests.
-- Blank research keys mean zero network calls — data-only reply plus the inline one-tap settings prompt; pinned by Task 5 tests asserting fetch is not called.
+- Blank research keys mean zero network calls — data-only reply plus the inline one-tap settings prompt; verified by code inspection of the `handleSend` guard in `coach.tsx` (the no-key branch returns the data-only path before any network call). No coach-wiring unit tests exist, so this is not pinned by tests.
 - Neither key appears in errors, logs, or rendered output (last-4 only, as with the model key); pinned by Task 1 redaction tests plus browser checks in Tasks 4–5.
 
 ---
@@ -176,11 +176,11 @@ git commit -m "feat: add Firecrawl extract"
 
 - [ ] **Step 1: Add two optional key fields**
 
-Tavily key + Firecrawl key (`secureTextEntry`, last-4 display, blank = clear that key), updated privacy note (`Research queries — and only what's needed — also go to Tavily/Firecrawl.`), session-only note reuse when `persisted === false`. Save/Clear/Test-connection behavior for the model key unchanged.
+Tavily key + Firecrawl key (`secureTextEntry`, last-4 display; a blank field keeps its stored key so updating one key never wipes the other, and Clear removes both keys — deliberate deviation from the brief's literal "blank clears that key", per commit `2947ca3`), updated privacy note (`Research queries — and only what's needed — also go to Tavily/Firecrawl.`), session-only note reuse when `persisted === false`. Save/Clear/Test-connection behavior for the model key unchanged.
 
 - [ ] **Step 2: Browser-verify on web (port 8082)**
 
-Save keys → masked last-4 only, nothing sensitive rendered; blank clears; validation/inline errors friendly. Zero console errors.
+Save keys → masked last-4 only, nothing sensitive rendered; a blank field keeps its stored key while Clear wipes both keys (per commit `2947ca3`); validation/inline errors friendly. Zero console errors.
 Expected: section works, no key material in UI.
 
 - [ ] **Step 3: Verify**
@@ -249,5 +249,5 @@ git commit -m "docs: record AI research verification"
 - `npx tsc --noEmit`: clean (no output, exit 0). `npx expo lint`: clean (no output, exit 0).
 - `npx expo-doctor`: 19/20 — one check failed (packages vs SDK 58: `react-native-screens 4.30.1` vs `~4.31.0`; patch drift on `@expo/ui`, `expo`, `expo-router`, `expo-secure-store`, `expo-status-bar`). Pre-existing on `master` (`git diff master -- package.json package-lock.json` empty; Tasks 1–5 add no deps, plain fetch only), so left untouched as out of scope — run `npx expo install --check` separately to resolve.
 - Android entry bundle: HTTP 200, 6,891,160 bytes, 1432 `__d(` modules (`node_modules/expo-router/entry.bundle?platform=android&dev=true&hot=false`, dev server on port 8082; port 8081 verified free and unused).
-- Browser pass (dev web target, port 8082): all six routes (`/`, `/workout`, `/exercises`, `/history`, `/coach`, `/settings`) rendered real content with the correct tab selected; zero console errors at level `error` on every route. Coach shows the no-key setup path; no research fetch fires without a Tavily key (pinned by Task 5 tests). Live Tavily/Firecrawl grounding PENDING user keys (their device + their Tavily/Firecrawl keys) — not exercised, no user keys available.
+- Browser pass (dev web target, port 8082): all six routes (`/`, `/workout`, `/exercises`, `/history`, `/coach`, `/settings`) rendered real content with the correct tab selected; zero console errors at level `error` on every route. Coach shows the no-key setup path; no research fetch fires without a Tavily key (verified by code inspection of the `handleSend` guard in `coach.tsx` — no coach-wiring unit tests exist). Live Tavily/Firecrawl grounding PENDING user keys (their device + their Tavily/Firecrawl keys) — not exercised, no user keys available.
 - Physical-device checks: PENDING user device evidence; do not claim it.

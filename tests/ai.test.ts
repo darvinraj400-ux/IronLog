@@ -16,7 +16,7 @@ import { buildCoachContext } from '../src/ai/coach-context.ts';
 import { sendCoachMessage } from '../src/ai/coach-client.ts';
 import { matchExerciseName, parseIronlogPlan, buildRoutineInput } from '../src/ai/plan.ts';
 import { migrateDatabase } from '../src/database/migrations.ts';
-import { buildResearchQuery, citeSources, formatSourcesBlock, searchTavily } from '../src/ai/research.ts';
+import { buildGroundedPrompt, buildResearchQuery, citeSources, CITATION_RULE, formatSourcesBlock, searchTavily, UNVERIFIED_RULE } from '../src/ai/research.ts';
 import { extractSource } from '../src/ai/extract.ts';
 import {
   createCustomExercise,
@@ -363,6 +363,21 @@ test('sources block numbers entries with dates', () => {
   ]);
   assert.ok(block.startsWith('## Web sources'));
   assert.ok(block.includes('[1] A'));
+});
+
+test('grounded prompt degrades to unverified on empty sources', () => {
+  const empty = buildGroundedPrompt([]);
+  assert.ok(empty.systemAddition.includes(UNVERIFIED_RULE));
+  assert.ok(!empty.systemAddition.includes(CITATION_RULE));
+  assert.ok(!empty.systemAddition.includes('## Web sources'));
+  assert.ok(empty.notice);
+
+  const grounded = buildGroundedPrompt([
+    { title: 'A', url: 'https://a', snippet: 'sa', publishedDate: null },
+  ]);
+  assert.ok(grounded.systemAddition.includes(CITATION_RULE));
+  assert.ok(grounded.systemAddition.includes('## Web sources'));
+  assert.equal(grounded.notice, null);
 });
 
 test('extract fetches only allowlisted urls and returns markdown', async (t) => {

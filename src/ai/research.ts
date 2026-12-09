@@ -9,6 +9,10 @@ export function buildResearchQuery(message: string, goal: string | null): string
   return goal ? `${message}\nGoal: ${goal}` : message;
 }
 
+export const CITATION_RULE =
+  'Factual claims must cite [n] from ## Web sources; if the sources don\'t cover it, say so.';
+export const UNVERIFIED_RULE = 'State explicitly that this answer is unverified.';
+
 export function formatSourcesBlock(results: WebSource[]): string {
   const lines = results.map((source, index) => {
     const date = source.publishedDate ? ` (${source.publishedDate})` : '';
@@ -29,6 +33,24 @@ export function citeSources(reply: string, results: WebSource[]): WebSource[] {
     }
   }
   return cited;
+}
+
+// Empty search results carry no grounding, so the prompt must not cite a
+// sources block that isn't there — fall back to the unverified rule instead.
+export function buildGroundedPrompt(sources: WebSource[]): {
+  systemAddition: string;
+  notice: string | null;
+} {
+  if (sources.length === 0) {
+    return {
+      systemAddition: `\n\n${UNVERIFIED_RULE}`,
+      notice: 'No web sources found. This answer is unverified.',
+    };
+  }
+  return {
+    systemAddition: `\n\n${formatSourcesBlock(sources)}\n${CITATION_RULE}`,
+    notice: null,
+  };
 }
 
 export async function searchTavily(input: { key: string; query: string }): Promise<WebSource[]> {
