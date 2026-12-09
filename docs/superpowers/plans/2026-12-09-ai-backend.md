@@ -160,7 +160,7 @@ Expected: FAIL, new signatures missing.
 
 - [ ] **Step 3: Implement transport + refactor callers + storage**
 
-Keep all pure helpers (`normalizeEndpointUrl` reused for backend URLs, citation/parse/match logic) untouched.
+Keep all pure helpers (citation/parse/match logic, trailing-slash strip for backend URLs — do NOT reuse `normalizeEndpointUrl`, which appends a chat path) untouched.
 
 - [ ] **Step 4: Verify**
 
