@@ -224,10 +224,12 @@ git commit -m "docs: record AI backend verification"
 
 ## Verification Record (2026-12-09)
 
-- App `npm test`: TBD. Backend suite: TBD.
-- `npx tsc --noEmit` (app + backend) / `npx expo lint` / `npx expo-doctor`: TBD.
-- Android entry bundle: TBD (HTTP 200 + module count).
-- Browser pass (dev web target, port 8082): TBD — six tabs, zero console errors; live backend end-to-end PENDING deployed URL + user keys.
+- App `npm test`: 134 pass / 0 fail / 0 skipped (up from 126 in the ai-research record; Task 3–4 transport, storage, and prompt-helper blocks).
+- Backend suite (`cd backend && npm test`): 23 pass / 0 fail / 0 skipped.
+- `npx tsc --noEmit` (app) and `npx tsc --noEmit -p backend/tsconfig.json`: both clean (no output, exit 0). `npx expo lint`: clean (no output, exit 0).
+- `npx expo-doctor`: 19/20 — one check failed (packages vs SDK 58: `react-native-screens 4.30.1` vs `~4.31.0`; patch drift on `@expo/ui`, `expo`, `expo-router`, `expo-secure-store`, `expo-status-bar`). Pre-existing (`git diff 208591a -- package.json` empty; Tasks 1–5 add no app deps — backend adds only `@types/node` dev), so left untouched as out of scope.
+- Android entry bundle: HTTP 200, `Content-Type: application/javascript; charset=UTF-8`, 6,895,070 bytes, 1432 `__d(` modules (`node_modules/expo-router/entry.bundle?platform=android&dev=true&hot=false`, dev server on port 8082; port 8081 verified free via `netstat` before starting).
+- Browser pass (dev web target, port 8082): all six routes (`/`, `/workout`, `/exercises`, `/history`, `/coach`, `/settings`) rendered real content with the correct tab selected; zero console errors at level `error` on every route (cumulative 15 messages, 0 errors, 0 warnings). Coach shows the no-backend setup path with an "Open Settings" button; Settings renders the new backend section (Backend URL + Backend key fields, provider dropdown, free-text model, Save/Test connection/Clear, cutover note, session-only note); no key material in UI. Server output shows clean bundles, no Metro errors. Live backend end-to-end PENDING deployed URL + user keys — not exercised, no user keys available.
 - Physical-device checks: PENDING user device evidence; do not claim it.
 
 ---
