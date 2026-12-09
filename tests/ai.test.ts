@@ -4,14 +4,19 @@ import test from 'node:test';
 import type { SQLiteDatabase } from 'expo-sqlite';
 
 import {
+  clearBackendConfig,
   clearEndpointConfig,
+  getBackendConfig,
   getEndpointConfig,
   getResearchKeys,
   normalizeEndpointUrl,
+  readBackendKey,
   readEndpointKey,
+  saveBackendConfig,
   saveEndpointConfig,
   saveResearchKeys,
 } from '../src/ai/endpoint-config.ts';
+import { BackendError, callBackend } from '../src/ai/backend-client.ts';
 import { buildCoachContext } from '../src/ai/coach-context.ts';
 import { sendCoachMessage } from '../src/ai/coach-client.ts';
 import { matchExerciseName, parseIronlogPlan, buildRoutineInput } from '../src/ai/plan.ts';
@@ -175,7 +180,114 @@ test('coach context caps routines at the 20 most recent', async (t) => {
   assert.equal(ctx.routines.length, 20);
 });
 
-test('chat client posts OpenAI-compatible body and maps failures', async (t) => {
+test('backend client posts the shared secret and surfaces the envelope message', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const stubFetch = (handler: (url: string, init: RequestInit) => unknown) => {
+    globalThis.fetch = (async (url: any, init: any) => handler(String(url), init)) as typeof fetch;
+  };
+
+  let capturedUrl = '';
+  let capturedInit: RequestInit = {};
+  stubFetch((url, init) => {
+    capturedUrl = url;
+    capturedInit = init;
+    return { ok: true, status: 200, json: async () => ({ reply: 'hi' }) };
+  });
+  const data = await callBackend({
+    baseUrl: 'https://backend.example///',
+    backendKey: 'bk',
+    path: '/api/chat',
+    body: { provider: 'openai', model: 'm', system: 's', messages: [] },
+  });
+  assert.deepEqual(data, { reply: 'hi' });
+  assert.equal(capturedUrl, 'https://backend.example/api/chat');
+  assert.equal(capturedInit.method, 'POST');
+  const headers = new Headers(capturedInit.headers as HeadersInit);
+  assert.equal(headers.get('x-ironlog-key'), 'bk');
+  assert.equal(headers.get('Authorization'), null);
+  assert.deepEqual(JSON.parse(String(capturedInit.body)), {
+    provider: 'openai',
+    model: 'm',
+    system: 's',
+    messages: [],
+  });
+
+  stubFetch((url, init) => {
+    capturedUrl = url;
+    capturedInit = init;
+    return { ok: true, status: 200, json: async () => ({ providers: ['openai'] }) };
+  });
+  await callBackend({ baseUrl: 'https://backend.example', backendKey: 'bk', path: '/api/providers' });
+  assert.equal(capturedUrl, 'https://backend.example/api/providers');
+  assert.equal(capturedInit.method, 'GET');
+  assert.equal(capturedInit.body, undefined);
+
+  stubFetch(() => ({
+    ok: false,
+    status: 403,
+    json: async () => ({
+      error: { code: 'rejected', message: 'The backend did not accept the backend key.' },
+    }),
+  }));
+  await assert.rejects(
+    callBackend({ baseUrl: 'https://b', backendKey: 'bk', path: '/api/chat', body: {} }),
+    /did not accept/,
+  );
+
+  stubFetch(() => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ error: { code: 'http_400', message: 'The request was incomplete.' } }),
+  }));
+  const envelopeError = await callBackend(
+    { baseUrl: 'https://b', backendKey: 'bk', path: '/api/chat', body: {} },
+  ).then(
+    () => {
+      throw new Error('should have thrown the envelope message');
+    },
+    (cause: unknown) => cause as Error,
+  );
+  assert.ok(envelopeError instanceof BackendError);
+  assert.match(envelopeError.message, /incomplete/);
+
+  stubFetch(() => ({ ok: false, status: 500, json: async () => ({}) }));
+  await assert.rejects(
+    callBackend({ baseUrl: 'https://b', backendKey: 'bk', path: '/api/chat', body: {} }),
+    /HTTP 500/,
+  );
+
+  stubFetch(() => ({
+    ok: true,
+    status: 200,
+    json: async () => {
+      throw new SyntaxError('Unexpected token');
+    },
+  }));
+  await assert.rejects(
+    callBackend({ baseUrl: 'https://b', backendKey: 'bk', path: '/api/chat', body: {} }),
+    /not usable/,
+  );
+
+  // Network failures propagate raw so each caller maps them to its own message.
+  stubFetch(() => {
+    throw new TypeError('fetch failed');
+  });
+  await assert.rejects(
+    callBackend({ baseUrl: 'https://b', backendKey: 'bk', path: '/api/chat', body: {} }),
+    /fetch failed/,
+  );
+});
+
+test('endpoint key is trimmed on save', async () => {
+  await saveEndpointConfig({ baseUrl: 'https://x/v1/', model: 'm', key: '  secret  ' });
+  assert.equal(await readEndpointKey(), 'secret');
+  await clearEndpointConfig();
+});
+
+test('coach send posts to the backend, never the provider', async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = originalFetch;
@@ -184,9 +296,10 @@ test('chat client posts OpenAI-compatible body and maps failures', async (t) => 
     globalThis.fetch = (async (url: any, init: any) => handler(String(url), init)) as typeof fetch;
   };
   const input = {
-    url: 'https://x/v1/chat/completions',
+    backendUrl: 'https://backend.example/',
+    backendKey: 'bk',
+    provider: 'openai',
     model: 'm',
-    key: 'k',
     system: 's',
     messages: [{ role: 'user' as const, content: 'q' }],
   };
@@ -196,19 +309,32 @@ test('chat client posts OpenAI-compatible body and maps failures', async (t) => 
   stubFetch((url, init) => {
     capturedUrl = url;
     capturedInit = init;
-    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'hi' } }] }) };
+    return { ok: true, status: 200, json: async () => ({ reply: 'hi' }) };
   });
   assert.equal(await sendCoachMessage(input), 'hi');
-  assert.equal(capturedUrl, 'https://x/v1/chat/completions');
+  assert.equal(capturedUrl, 'https://backend.example/api/chat');
   const headers = new Headers(capturedInit.headers as HeadersInit);
-  assert.equal(headers.get('Authorization'), 'Bearer k');
+  assert.equal(headers.get('x-ironlog-key'), 'bk');
+  assert.equal(headers.get('Authorization'), null);
   assert.equal(capturedInit.method, 'POST');
-  const body = JSON.parse(String(capturedInit.body));
-  assert.equal(body.model, 'm');
-  assert.deepEqual(body.messages, [
-    { role: 'system', content: 's' },
-    { role: 'user', content: 'q' },
-  ]);
+  assert.deepEqual(JSON.parse(String(capturedInit.body)), {
+    provider: 'openai',
+    model: 'm',
+    system: 's',
+    messages: [{ role: 'user', content: 'q' }],
+  });
+
+  stubFetch(() => ({
+    ok: false,
+    status: 401,
+    json: async () => ({
+      error: { code: 'rejected', message: 'The backend did not accept the backend key.' },
+    }),
+  }));
+  await assert.rejects(sendCoachMessage(input), /did not accept/);
+
+  stubFetch(() => ({ ok: true, status: 200, json: async () => ({}) }));
+  await assert.rejects(sendCoachMessage(input), /not usable/);
 
   stubFetch(() => {
     throw new TypeError('fetch failed');
@@ -220,63 +346,10 @@ test('chat client posts OpenAI-compatible body and maps failures', async (t) => 
   });
   await assert.rejects(sendCoachMessage(input), /offline/);
 
-  stubFetch(() => ({ ok: false, status: 401, json: async () => ({}) }));
-  await assert.rejects(sendCoachMessage(input), /rejected/);
-
-  stubFetch(() => ({ ok: false, status: 429, json: async () => ({}) }));
-  await assert.rejects(sendCoachMessage(input), /rate-limited/);
-
-  stubFetch(() => ({ ok: false, status: 500, json: async () => ({}) }));
-  await assert.rejects(sendCoachMessage(input), /HTTP 500/);
-
-  stubFetch(() => ({ ok: true, status: 200, json: async () => ({ choices: [] }) }));
-  await assert.rejects(sendCoachMessage(input), /not usable/);
-
   stubFetch(() => {
     throw new DOMException('The operation was aborted.', 'AbortError');
   });
   await assert.rejects(sendCoachMessage(input), /timed out/);
-});
-
-test('endpoint key is trimmed on save', async () => {
-  await saveEndpointConfig({ baseUrl: 'https://x/v1/', model: 'm', key: '  secret  ' });
-  assert.equal(await readEndpointKey(), 'secret');
-  await clearEndpointConfig();
-});
-
-test('coach requests carry a session id and surface server detail', async (t) => {
-  const originalFetch = globalThis.fetch;
-  t.after(() => {
-    globalThis.fetch = originalFetch;
-  });
-  const stubFetch = (handler: (url: string, init: RequestInit) => unknown) => {
-    globalThis.fetch = (async (url: any, init: any) => handler(String(url), init)) as typeof fetch;
-  };
-  const input = {
-    url: 'https://x/v1/chat/completions',
-    model: 'm',
-    key: 'k',
-    system: 's',
-    messages: [{ role: 'user' as const, content: 'q' }],
-  };
-  let capturedInit: RequestInit = {};
-  stubFetch((_url, init) => {
-    capturedInit = init;
-    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'hi' } }] }) };
-  });
-  assert.equal(await sendCoachMessage(input), 'hi');
-  const headers = new Headers(capturedInit.headers as HeadersInit);
-  assert.match(headers.get('x-opencode-session') ?? '', /^ses_[0-9a-z]+$/i);
-
-  stubFetch(() => ({
-    ok: false,
-    status: 400,
-    text: async () => '{"error":{"message":"Upstream request failed: Model is unavailable."}}',
-  }));
-  await assert.rejects(sendCoachMessage(input), /Model is unavailable/);
-
-  stubFetch(() => ({ ok: false, status: 400 }));
-  await assert.rejects(sendCoachMessage(input), /HTTP 400/);
 });
 
 test('plan parse matches library and never auto-resolves unknowns', () => {
@@ -324,7 +397,7 @@ test('research key errors never include the key', async () => {
   assert.deepEqual(await getResearchKeys(), { tavilyKey: null, firecrawlKey: null });
 });
 
-test('tavily search maps results and guards the payload', async (t) => {
+test('tavily search goes through the backend and keeps the mapping', async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = originalFetch;
@@ -343,46 +416,54 @@ test('tavily search maps results and guards the payload', async (t) => {
       ok: true,
       status: 200,
       json: async () => ({
-        results: [{ title: 'Protein Guide', url: '...', content: 'Eat enough protein.', published_date: null }],
+        results: [
+          { title: 'Protein Guide', url: 'https://a', snippet: 'Eat enough protein.', publishedDate: null },
+          { title: 'Bad entry', url: '', snippet: 'no url', publishedDate: '' },
+        ],
       }),
     };
   });
-  const results = await searchTavily({ key: 'k', query: 'protein target' });
-  assert.equal(results[0]?.url, '...');
-  assert.equal(capturedUrl, 'https://api.tavily.com/search');
-  const headers = new Headers(capturedHeaders);
-  assert.equal(headers.get('Authorization'), 'Bearer k');
-  assert.deepEqual(capturedBody, {
+  const results = await searchTavily({
+    backendUrl: 'https://backend.example/',
+    backendKey: 'bk',
     query: 'protein target',
-    max_results: 5,
-    search_depth: 'basic',
-    include_answer: false,
+    maxResults: 5,
   });
-  assert.ok(!(JSON.stringify(capturedBody).includes('Bench Press')), 'query only, no training data');
+  assert.deepEqual(results, [
+    { title: 'Protein Guide', url: 'https://a', snippet: 'Eat enough protein.', publishedDate: null },
+  ]);
+  assert.equal(capturedUrl, 'https://backend.example/api/research');
+  const headers = new Headers(capturedHeaders);
+  assert.equal(headers.get('x-ironlog-key'), 'bk');
+  assert.equal(headers.get('Authorization'), null);
+  assert.deepEqual(capturedBody, { query: 'protein target', maxResults: 5 });
 
   stubFetch(() => {
     throw new TypeError('fetch failed');
   });
-  await assert.rejects(searchTavily({ key: 'k', query: 'q' }), /unreachable/);
-
-  stubFetch(() => ({ ok: false, status: 401, json: async () => ({}) }));
-  await assert.rejects(searchTavily({ key: 'k', query: 'q' }), /rejected/);
+  await assert.rejects(
+    searchTavily({ backendUrl: 'https://b', backendKey: 'bk', query: 'q' }),
+    /unreachable/,
+  );
 
   stubFetch(() => ({
-    ok: true,
-    status: 200,
-    json: async () => {
-      throw new SyntaxError('Unexpected token');
-    },
+    ok: false,
+    status: 401,
+    json: async () => ({
+      error: { code: 'rejected', message: 'The backend did not accept the backend key.' },
+    }),
   }));
-  await assert.rejects(searchTavily({ key: 'k', query: 'q' }), /not usable/);
+  await assert.rejects(
+    searchTavily({ backendUrl: 'https://b', backendKey: 'bk', query: 'q' }),
+    /did not accept/,
+  );
 
   stubFetch(() => ({
     ok: true,
     status: 200,
     json: async () => ({ results: [] }),
   }));
-  assert.deepEqual(await searchTavily({ key: 'k', query: 'q' }), []);
+  assert.deepEqual(await searchTavily({ backendUrl: 'https://b', backendKey: 'bk', query: 'q' }), []);
 });
 
 test('citation mapping keeps order and drops bad refs', () => {
@@ -421,7 +502,7 @@ test('grounded prompt degrades to unverified on empty sources', () => {
   assert.equal(grounded.notice, null);
 });
 
-test('extract fetches only allowlisted urls and returns markdown', async (t) => {
+test('extract goes through the backend with the client allowlist first', async (t) => {
   const originalFetch = globalThis.fetch;
   t.after(() => {
     globalThis.fetch = originalFetch;
@@ -436,17 +517,22 @@ test('extract fetches only allowlisted urls and returns markdown', async (t) => 
     calls += 1;
     capturedUrl = url;
     capturedInit = init;
-    return { ok: true, status: 200, json: async () => ({ data: { markdown: '# Hi' } }) };
+    return { ok: true, status: 200, json: async () => ({ markdown: '# Hi' }) };
   });
-  assert.equal(await extractSource({ key: 'k', url: 'https://a', allowedUrls: ['https://a'] }), '# Hi');
-  assert.equal(capturedUrl, 'https://api.firecrawl.dev/v1/scrape');
+  assert.equal(
+    await extractSource({ backendUrl: 'https://backend.example/', backendKey: 'bk', url: 'https://a', allowedUrls: ['https://a'] }),
+    '# Hi',
+  );
+  assert.equal(capturedUrl, 'https://backend.example/api/extract');
   assert.equal(capturedInit.method, 'POST');
-  assert.equal(new Headers(capturedInit.headers as HeadersInit).get('Authorization'), 'Bearer k');
-  assert.deepEqual(JSON.parse(String(capturedInit.body)), { url: 'https://a', formats: ['markdown'] });
+  const sentHeaders = new Headers(capturedInit.headers as HeadersInit);
+  assert.equal(sentHeaders.get('x-ironlog-key'), 'bk');
+  assert.equal(sentHeaders.get('Authorization'), null);
+  assert.deepEqual(JSON.parse(String(capturedInit.body)), { url: 'https://a', allowedUrls: ['https://a'] });
 
   calls = 0;
   await assert.rejects(
-    extractSource({ key: 'k', url: 'https://evil', allowedUrls: ['https://a'] }),
+    extractSource({ backendUrl: 'https://b', backendKey: 'bk', url: 'https://evil', allowedUrls: ['https://a'] }),
     /not from the cited results/,
   );
   assert.equal(calls, 0);
@@ -455,25 +541,51 @@ test('extract fetches only allowlisted urls and returns markdown', async (t) => 
     throw new TypeError('fetch failed');
   });
   await assert.rejects(
-    extractSource({ key: 'k', url: 'https://a', allowedUrls: ['https://a'] }),
+    extractSource({ backendUrl: 'https://b', backendKey: 'bk', url: 'https://a', allowedUrls: ['https://a'] }),
     /could not be read/,
   );
 
-  stubFetch(() => ({ ok: false, status: 401, json: async () => ({}) }));
+  stubFetch(() => ({
+    ok: false,
+    status: 403,
+    json: async () => ({ error: { code: 'http_403', message: 'The requested URL is not allowed.' } }),
+  }));
   await assert.rejects(
-    extractSource({ key: 'k', url: 'https://a', allowedUrls: ['https://a'] }),
-    /rejected/,
+    extractSource({ backendUrl: 'https://b', backendKey: 'bk', url: 'https://a', allowedUrls: ['https://a'] }),
+    /not allowed/,
   );
 
-  stubFetch(() => ({ ok: false, status: 500, json: async () => ({}) }));
+  stubFetch(() => ({ ok: true, status: 200, json: async () => ({ markdown: '  ' }) }));
   await assert.rejects(
-    extractSource({ key: 'k', url: 'https://a', allowedUrls: ['https://a'] }),
-    /HTTP 500/,
-  );
-
-  stubFetch(() => ({ ok: true, status: 200, json: async () => ({ data: { markdown: '  ' } }) }));
-  await assert.rejects(
-    extractSource({ key: 'k', url: 'https://a', allowedUrls: ['https://a'] }),
+    extractSource({ backendUrl: 'https://b', backendKey: 'bk', url: 'https://a', allowedUrls: ['https://a'] }),
     /no readable text/,
   );
+});
+
+test('backend config round-trips and a blank key keeps the stored one', async () => {
+  await saveBackendConfig({ baseUrl: 'https://backend.example///', backendKey: '  secret  ' });
+  const config = await getBackendConfig();
+  assert.equal(config.baseUrl, 'https://backend.example');
+  assert.equal(config.hasBackendKey, true);
+  assert.equal(config.persisted, false);
+  assert.equal(await readBackendKey(), 'secret');
+  await saveBackendConfig({ baseUrl: 'https://backend.example', backendKey: '   ' });
+  assert.equal(await readBackendKey(), 'secret');
+  assert.equal((await getBackendConfig()).hasBackendKey, true);
+  await clearBackendConfig();
+  const cleared = await getBackendConfig();
+  assert.equal(cleared.baseUrl, '');
+  assert.equal(cleared.hasBackendKey, false);
+  assert.equal(await readBackendKey(), null);
+});
+
+test('blank backend base URL is rejected without echoing input', async () => {
+  const error = await saveBackendConfig({ baseUrl: '   ', backendKey: 'UNIQUE-BACKEND-VALUE' }).then(
+    () => {
+      throw new Error('should have rejected a blank base URL');
+    },
+    (cause: unknown) => cause as Error,
+  );
+  assert.match(error.message, /base URL/);
+  assert.doesNotMatch(error.message, /UNIQUE-BACKEND-VALUE/);
 });

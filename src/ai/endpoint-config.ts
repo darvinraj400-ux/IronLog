@@ -5,6 +5,8 @@ const MODEL_KEY = 'ironlog.ai.model';
 const KEY_KEY = 'ironlog.ai.key';
 const TAVILY_KEY = 'ironlog.ai.tavilyKey';
 const FIRECRAWL_KEY = 'ironlog.ai.firecrawlKey';
+const BACKEND_URL_KEY = 'ironlog.ai.backendUrl';
+const BACKEND_KEY_KEY = 'ironlog.ai.backendKey';
 
 const CHAT_COMPLETIONS_SUFFIX = '/chat/completions';
 
@@ -12,6 +14,12 @@ export interface EndpointConfig {
   baseUrl: string;
   model: string;
   hasKey: boolean;
+  persisted: boolean;
+}
+
+export interface BackendConfig {
+  baseUrl: string;
+  hasBackendKey: boolean;
   persisted: boolean;
 }
 
@@ -106,6 +114,39 @@ export async function clearEndpointConfig(): Promise<void> {
 
 export async function readEndpointKey(): Promise<string | null> {
   return readItem(KEY_KEY);
+}
+
+export async function getBackendConfig(): Promise<BackendConfig> {
+  const [baseUrl, backendKey] = await Promise.all([readItem(BACKEND_URL_KEY), readItem(BACKEND_KEY_KEY)]);
+  return {
+    baseUrl: baseUrl ?? '',
+    hasBackendKey: (backendKey ?? '').length > 0,
+    persisted: await secureStoreAvailable(),
+  };
+}
+
+export async function saveBackendConfig(input: {
+  baseUrl: string;
+  backendKey: string;
+}): Promise<void> {
+  // Error messages name the field, never the value, so secrets can't leak.
+  if (!input.baseUrl.trim()) {
+    throw new Error('Enter a base URL for the backend.');
+  }
+  await writeItem(BACKEND_URL_KEY, input.baseUrl.trim().replace(/\/+$/, ''));
+  // A blank key keeps the stored one so editing the URL never forces
+  // re-typing it. The full key is never rendered.
+  if (input.backendKey.trim()) {
+    await writeItem(BACKEND_KEY_KEY, input.backendKey.trim());
+  }
+}
+
+export async function clearBackendConfig(): Promise<void> {
+  await Promise.all([removeItem(BACKEND_URL_KEY), removeItem(BACKEND_KEY_KEY)]);
+}
+
+export async function readBackendKey(): Promise<string | null> {
+  return readItem(BACKEND_KEY_KEY);
 }
 
 export async function getResearchKeys(): Promise<{ tavilyKey: string | null; firecrawlKey: string | null }> {

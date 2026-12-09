@@ -1,3 +1,5 @@
+import { BackendError, callBackend } from './backend-client.ts';
+
 export type WebSource = {
   title: string;
   url: string;
@@ -53,67 +55,43 @@ export function buildGroundedPrompt(sources: WebSource[]): {
   };
 }
 
-export async function searchTavily(input: { key: string; query: string }): Promise<WebSource[]> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 60_000);
+export async function searchTavily(input: {
+  backendUrl: string;
+  backendKey: string;
+  query: string;
+  maxResults?: number;
+}): Promise<WebSource[]> {
+  let data: unknown;
   try {
-    let response: Response;
-    try {
-      response = await fetch('https://api.tavily.com/search', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${input.key}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          query: input.query,
-          max_results: 5,
-          search_depth: 'basic',
-          include_answer: false,
-        }),
-        signal: controller.signal,
-      });
-    } catch (error) {
-      // Name check (not instanceof) so aborts map correctly on Hermes too.
-      if ((error as { name?: string } | null)?.name === 'AbortError' || controller.signal.aborted) {
-        throw new Error('Research is unreachable. Check your connection.');
-      }
-      if (error instanceof TypeError) {
-        throw new Error('Research is unreachable. Check your connection.');
-      }
-      // Any other fetch throw means no HTTP response arrived either.
-      throw new Error('Research is unreachable. Check your connection.');
+    data = await callBackend({
+      baseUrl: input.backendUrl,
+      backendKey: input.backendKey,
+      path: '/api/research',
+      body: { query: input.query, maxResults: input.maxResults },
+    });
+  } catch (error) {
+    if (error instanceof BackendError) {
+      throw error;
     }
-    if (!response.ok) {
-      if (response.status === 401 || response.status === 403) {
-        throw new Error('The research key was rejected.');
-      }
-      throw new Error(`Research failed (HTTP ${response.status}).`);
-    }
-    let data: { results?: unknown };
-    try {
-      data = (await response.json()) as typeof data;
-    } catch {
-      throw new Error('The research reply was not usable.');
-    }
-    if (!Array.isArray(data?.results)) {
-      return [];
-    }
-    const sources: WebSource[] = [];
-    for (const item of data.results) {
-      const entry = item as { title?: unknown; url?: unknown; content?: unknown; published_date?: unknown };
-      if (typeof entry?.url !== 'string' || !entry.url) {
-        continue;
-      }
-      sources.push({
-        title: typeof entry.title === 'string' ? entry.title : '',
-        url: entry.url,
-        snippet: typeof entry.content === 'string' ? entry.content : '',
-        publishedDate: typeof entry.published_date === 'string' ? entry.published_date : null,
-      });
-    }
-    return sources;
-  } finally {
-    clearTimeout(timeout);
+    throw new Error('Research is unreachable. Check your connection.');
   }
+  const results = (data as { results?: unknown } | null)?.results;
+  if (!Array.isArray(results)) {
+    return [];
+  }
+  const sources: WebSource[] = [];
+  for (const item of results) {
+    const entry = item as { title?: unknown; url?: unknown; snippet?: unknown; publishedDate?: unknown };
+    if (typeof entry?.url !== 'string' || !entry.url) {
+      continue;
+    }
+    sources.push({
+      title: typeof entry.title === 'string' ? entry.title : '',
+      url: entry.url,
+      snippet: typeof entry.snippet === 'string' ? entry.snippet : '',
+      publishedDate:
+        typeof entry.publishedDate === 'string' && entry.publishedDate ? entry.publishedDate : null,
+    });
+  }
+  return sources;
 }
