@@ -1,0 +1,1 @@
+{"devDependencies": {"@types/node": "^24.0.0"}, "name": "ironlog-ai-backend", "scripts": {"test": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON --test tests/*.test.ts", "typecheck": "tsc --noEmit"}, "type": "module"}
