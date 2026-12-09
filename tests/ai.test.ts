@@ -17,6 +17,7 @@ import { sendCoachMessage } from '../src/ai/coach-client.ts';
 import { matchExerciseName, parseIronlogPlan, buildRoutineInput } from '../src/ai/plan.ts';
 import { migrateDatabase } from '../src/database/migrations.ts';
 import { buildResearchQuery, citeSources, formatSourcesBlock, searchTavily } from '../src/ai/research.ts';
+import { extractSource } from '../src/ai/extract.ts';
 import {
   createCustomExercise,
   listActiveExercises,
@@ -362,4 +363,61 @@ test('sources block numbers entries with dates', () => {
   ]);
   assert.ok(block.startsWith('## Web sources'));
   assert.ok(block.includes('[1] A'));
+});
+
+test('extract fetches only allowlisted urls and returns markdown', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const stubFetch = (handler: (url: string, init: RequestInit) => unknown) => {
+    globalThis.fetch = (async (url: any, init: any) => handler(String(url), init)) as typeof fetch;
+  };
+  let calls = 0;
+  let capturedUrl = '';
+  let capturedInit: RequestInit = {};
+  stubFetch((url, init) => {
+    calls += 1;
+    capturedUrl = url;
+    capturedInit = init;
+    return { ok: true, status: 200, json: async () => ({ data: { markdown: '# Hi' } }) };
+  });
+  assert.equal(await extractSource({ key: 'k', url: 'https://a', allowedUrls: ['https://a'] }), '# Hi');
+  assert.equal(capturedUrl, 'https://api.firecrawl.dev/v1/scrape');
+  assert.equal(capturedInit.method, 'POST');
+  assert.equal(new Headers(capturedInit.headers as HeadersInit).get('Authorization'), 'Bearer k');
+  assert.deepEqual(JSON.parse(String(capturedInit.body)), { url: 'https://a', formats: ['markdown'] });
+
+  calls = 0;
+  await assert.rejects(
+    extractSource({ key: 'k', url: 'https://evil', allowedUrls: ['https://a'] }),
+    /not from the cited results/,
+  );
+  assert.equal(calls, 0);
+
+  stubFetch(() => {
+    throw new TypeError('fetch failed');
+  });
+  await assert.rejects(
+    extractSource({ key: 'k', url: 'https://a', allowedUrls: ['https://a'] }),
+    /could not be read/,
+  );
+
+  stubFetch(() => ({ ok: false, status: 401, json: async () => ({}) }));
+  await assert.rejects(
+    extractSource({ key: 'k', url: 'https://a', allowedUrls: ['https://a'] }),
+    /rejected/,
+  );
+
+  stubFetch(() => ({ ok: false, status: 500, json: async () => ({}) }));
+  await assert.rejects(
+    extractSource({ key: 'k', url: 'https://a', allowedUrls: ['https://a'] }),
+    /HTTP 500/,
+  );
+
+  stubFetch(() => ({ ok: true, status: 200, json: async () => ({ data: { markdown: '  ' } }) }));
+  await assert.rejects(
+    extractSource({ key: 'k', url: 'https://a', allowedUrls: ['https://a'] }),
+    /no readable text/,
+  );
 });
