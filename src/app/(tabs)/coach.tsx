@@ -1,11 +1,24 @@
 import { router, useFocusEffect } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Switch, View } from 'react-native';
 
 import { buildCoachContext, type CoachContext } from '@/ai/coach-context';
-import { getEndpointConfig, readEndpointKey, type EndpointConfig } from '@/ai/endpoint-config';
+import {
+  getEndpointConfig,
+  getResearchKeys,
+  readEndpointKey,
+  type EndpointConfig,
+} from '@/ai/endpoint-config';
 import { sendCoachMessage } from '@/ai/coach-client';
+import { extractSource } from '@/ai/extract';
+import {
+  buildResearchQuery,
+  citeSources,
+  formatSourcesBlock,
+  searchTavily,
+  type WebSource,
+} from '@/ai/research';
 import {
   buildRoutineInput,
   matchExerciseName,
@@ -25,7 +38,11 @@ import { addGoal, listGoals, removeGoal, type Goal } from '@/database/goals-repo
 import { createCustomExercise, listActiveExercises, type Exercise } from '@/database/exercise-repository';
 import { createRoutine } from '@/database/routine-repository';
 
-type ChatMessage = { role: 'user' | 'assistant'; content: string };
+type ChatMessage = { role: 'user' | 'assistant'; content: string; sources?: WebSource[] };
+
+const CITATION_RULE =
+  'Factual claims must cite [n] from ## Web sources; if the sources don\'t cover it, say so.';
+const UNVERIFIED_RULE = 'State explicitly that this answer is unverified.';
 
 const SYSTEM_PROMPT = `You are IronLog's personal AI fitness coach. You serve seven roles in one conversation:
 1. Trainer — personalized workout plans built from the user's training history and goals.
@@ -268,6 +285,33 @@ function PlanDraftCard({ content }: { content: string }) {
   );
 }
 
+function SourcesCard({
+  reply,
+  sources,
+  onOpen,
+}: {
+  reply: string;
+  sources: WebSource[];
+  onOpen: (source: WebSource) => void;
+}) {
+  const cited = citeSources(reply, sources);
+  if (cited.length === 0) return null;
+  return (
+    <View style={styles.planCard}>
+      <ThemedText type="smallBold">Sources</ThemedText>
+      {cited.map((source, index) => (
+        <Pressable
+          key={`${index}-${source.url}`}
+          accessibilityRole="link"
+          onPress={() => onOpen(source)}>
+          <ThemedText type="smallBold">{source.title || source.url}</ThemedText>
+          <ThemedText type="linkPrimary">{source.url}</ThemedText>
+        </Pressable>
+      ))}
+    </View>
+  );
+}
+
 export default function CoachScreen() {
   const db = useSQLiteContext();
   const [config, setConfig] = useState<EndpointConfig | null>(null);
@@ -279,6 +323,13 @@ export default function CoachScreen() {
   const [goalInput, setGoalInput] = useState('');
   const [goalError, setGoalError] = useState<string | null>(null);
   const [goalBusy, setGoalBusy] = useState(false);
+  const [researchOn, setResearchOn] = useState(true);
+  const [keyPromptVisible, setKeyPromptVisible] = useState(false);
+  const [researchNotice, setResearchNotice] = useState<string | null>(null);
+  const [sourceView, setSourceView] = useState<{ title: string; url: string } | null>(null);
+  const [sourceText, setSourceText] = useState<string | null>(null);
+  const [sourceBusy, setSourceBusy] = useState(false);
+  const [sourceError, setSourceError] = useState<string | null>(null);
   const sendBusyRef = useRef(false);
   const requestId = useRef(0);
 
@@ -320,16 +371,42 @@ export default function CoachScreen() {
     sendBusyRef.current = true;
     setPending(true);
     setSendError(null);
+    setResearchNotice(null);
+    setKeyPromptVisible(false);
     try {
       const [context, key] = await Promise.all([buildCoachContext(db), readEndpointKey()]);
+      let system = `${SYSTEM_PROMPT}\n\nUser training data snapshot:\n${formatSnapshot(context)}`;
+      let sources: WebSource[] = [];
+      if (researchOn) {
+        const researchKeys = await getResearchKeys();
+        if (researchKeys.tavilyKey) {
+          try {
+            sources = await searchTavily({
+              key: researchKeys.tavilyKey,
+              query: buildResearchQuery(text, goals?.[0]?.text ?? null),
+            });
+            system += `\n\n${formatSourcesBlock(sources)}\n${CITATION_RULE}`;
+          } catch (err: unknown) {
+            const detail = err instanceof Error ? err.message : 'Research failed.';
+            setResearchNotice(`${detail} This answer is unverified.`);
+            system += `\n\n${UNVERIFIED_RULE}`;
+          }
+        } else {
+          setKeyPromptVisible(true);
+        }
+      }
       const reply = await sendCoachMessage({
         url: config.baseUrl,
         model: config.model,
         key: key ?? '',
-        system: `${SYSTEM_PROMPT}\n\nUser training data snapshot:\n${formatSnapshot(context)}`,
+        system,
         messages: [...messages, { role: 'user', content: text }],
       });
-      setMessages((current) => [...current, { role: 'user', content: text }, { role: 'assistant', content: reply }]);
+      setMessages((current) => [
+        ...current,
+        { role: 'user', content: text },
+        { role: 'assistant', content: reply, sources: sources.length > 0 ? sources : undefined },
+      ]);
       // Input clears only on success so a failed send keeps the typed text.
       setInput('');
     } catch (err: unknown) {
@@ -338,6 +415,33 @@ export default function CoachScreen() {
       sendBusyRef.current = false;
       setPending(false);
     }
+  }
+
+  async function handleOpenSource(source: WebSource, allowedUrls: string[]) {
+    setSourceView({ title: source.title || source.url, url: source.url });
+    setSourceText(null);
+    setSourceError(null);
+    setSourceBusy(true);
+    try {
+      const { firecrawlKey } = await getResearchKeys();
+      if (!firecrawlKey) {
+        setSourceError('Add a Firecrawl key in Settings to read the full page.');
+        return;
+      }
+      setSourceText(
+        await extractSource({ key: firecrawlKey, url: source.url, allowedUrls }),
+      );
+    } catch (err: unknown) {
+      setSourceError(err instanceof Error ? err.message : 'The page could not be read.');
+    } finally {
+      setSourceBusy(false);
+    }
+  }
+
+  function handleCloseSource() {
+    setSourceView(null);
+    setSourceText(null);
+    setSourceError(null);
   }
 
   async function handleAddGoal() {
@@ -395,6 +499,14 @@ export default function CoachScreen() {
           <ThemedText type="small" themeColor="textSecondary">
             Model: {config.model} · Your training data only ever goes to this endpoint.
           </ThemedText>
+          <View style={styles.row}>
+            <ThemedText style={styles.messageText}>Web research</ThemedText>
+            <Switch
+              accessibilityLabel="Web research"
+              value={researchOn}
+              onValueChange={setResearchOn}
+            />
+          </View>
 
           {messages.length === 0 ? (
             <Card>
@@ -429,6 +541,18 @@ export default function CoachScreen() {
                       via {config.model}
                     </ThemedText>
                     <PlanDraftCard content={message.content} />
+                    {message.sources ? (
+                      <SourcesCard
+                        reply={message.content}
+                        sources={message.sources}
+                        onOpen={(source) =>
+                          void handleOpenSource(
+                            source,
+                            message.sources?.map((item) => item.url) ?? [],
+                          )
+                        }
+                      />
+                    ) : null}
                   </>
                 ) : null}
               </Card>
@@ -443,6 +567,47 @@ export default function CoachScreen() {
                   Coach is thinking…
                 </ThemedText>
               </View>
+            </Card>
+          ) : null}
+
+          {sourceView ? (
+            <Card>
+              <ThemedText type="smallBold">{sourceView.title}</ThemedText>
+              <ThemedText type="small" themeColor="textSecondary">
+                {sourceView.url}
+              </ThemedText>
+              {sourceBusy ? (
+                <ActivityIndicator color={Colors.dark.accent} />
+              ) : sourceError ? (
+                <ThemedText themeColor="danger" accessibilityRole="alert">
+                  {sourceError}
+                </ThemedText>
+              ) : sourceText ? (
+                <ThemedText>{sourceText}</ThemedText>
+              ) : null}
+              <AppButton label="Close" variant="secondary" onPress={handleCloseSource} />
+            </Card>
+          ) : null}
+
+          {researchNotice ? (
+            <ThemedText themeColor="textSecondary" accessibilityRole="alert">
+              {researchNotice}
+            </ThemedText>
+          ) : null}
+
+          {keyPromptVisible ? (
+            <Card>
+              <View style={styles.messageRow}>
+                <RowIcon name="travel-explore" tone="primary" />
+                <ThemedText style={styles.messageText}>
+                  Add a Tavily key in Settings to ground answers in web sources.
+                </ThemedText>
+              </View>
+              <AppButton
+                label="Open Settings"
+                variant="secondary"
+                onPress={() => router.push('/settings')}
+              />
             </Card>
           ) : null}
 
