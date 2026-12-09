@@ -96,7 +96,7 @@ export async function saveEndpointConfig(input: {
   await Promise.all([
     writeItem(BASE_URL_KEY, normalizeEndpointUrl(input.baseUrl)),
     writeItem(MODEL_KEY, input.model.trim()),
-    writeItem(KEY_KEY, input.key),
+    writeItem(KEY_KEY, input.key.trim()),
   ]);
 }
 
@@ -119,7 +119,7 @@ export async function saveResearchKeys(input: { tavilyKey?: string; firecrawlKey
   const saveOne = async (storageKey: string, value: string | undefined): Promise<void> => {
     if (value === undefined) return;
     if (value.trim()) {
-      await writeItem(storageKey, value);
+      await writeItem(storageKey, value.trim());
     } else {
       await removeItem(storageKey);
     }

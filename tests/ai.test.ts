@@ -238,6 +238,47 @@ test('chat client posts OpenAI-compatible body and maps failures', async (t) => 
   await assert.rejects(sendCoachMessage(input), /timed out/);
 });
 
+test('endpoint key is trimmed on save', async () => {
+  await saveEndpointConfig({ baseUrl: 'https://x/v1/', model: 'm', key: '  secret  ' });
+  assert.equal(await readEndpointKey(), 'secret');
+  await clearEndpointConfig();
+});
+
+test('coach requests carry a session id and surface server detail', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  const stubFetch = (handler: (url: string, init: RequestInit) => unknown) => {
+    globalThis.fetch = (async (url: any, init: any) => handler(String(url), init)) as typeof fetch;
+  };
+  const input = {
+    url: 'https://x/v1/chat/completions',
+    model: 'm',
+    key: 'k',
+    system: 's',
+    messages: [{ role: 'user' as const, content: 'q' }],
+  };
+  let capturedInit: RequestInit = {};
+  stubFetch((_url, init) => {
+    capturedInit = init;
+    return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'hi' } }] }) };
+  });
+  assert.equal(await sendCoachMessage(input), 'hi');
+  const headers = new Headers(capturedInit.headers as HeadersInit);
+  assert.match(headers.get('x-opencode-session') ?? '', /^ses_[0-9a-z]+$/i);
+
+  stubFetch(() => ({
+    ok: false,
+    status: 400,
+    text: async () => '{"error":{"message":"Upstream request failed: Model is unavailable."}}',
+  }));
+  await assert.rejects(sendCoachMessage(input), /Model is unavailable/);
+
+  stubFetch(() => ({ ok: false, status: 400 }));
+  await assert.rejects(sendCoachMessage(input), /HTTP 400/);
+});
+
 test('plan parse matches library and never auto-resolves unknowns', () => {
   assert.throws(() => parseIronlogPlan('no block here'), /no usable plan/);
   assert.throws(() => parseIronlogPlan('```ironlog-plan\nnot json\n```'), /no usable plan/);
