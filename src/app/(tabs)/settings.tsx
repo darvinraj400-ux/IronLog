@@ -19,8 +19,10 @@ import {
 import {
   clearEndpointConfig,
   getEndpointConfig,
+  getResearchKeys,
   readEndpointKey,
   saveEndpointConfig,
+  saveResearchKeys,
 } from '@/ai/endpoint-config';
 
 const CHAT_COMPLETIONS_SUFFIX = '/chat/completions';
@@ -55,6 +57,11 @@ export default function SettingsScreen() {
   const [aiBusy, setAiBusy] = useState(false);
   const aiBusyRef = useRef(false);
 
+  const [tavilyInput, setTavilyInput] = useState('');
+  const [firecrawlInput, setFirecrawlInput] = useState('');
+  const [tavilyLast4, setTavilyLast4] = useState<string | null>(null);
+  const [firecrawlLast4, setFirecrawlLast4] = useState<string | null>(null);
+
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -70,6 +77,14 @@ export default function SettingsScreen() {
         }
       } catch {
         // The section stays usable with empty fields.
+      }
+      try {
+        const researchKeys = await getResearchKeys();
+        if (cancelled) return;
+        setTavilyLast4(researchKeys.tavilyKey ? researchKeys.tavilyKey.slice(-4) : null);
+        setFirecrawlLast4(researchKeys.firecrawlKey ? researchKeys.firecrawlKey.slice(-4) : null);
+      } catch {
+        // Research fields stay usable with empty values.
       }
     })();
     return () => {
@@ -96,6 +111,34 @@ export default function SettingsScreen() {
   async function refreshAiSavedKey() {
     const key = await readEndpointKey();
     setAiSavedKeyLast4(key ? key.slice(-4) : null);
+  }
+
+  async function refreshResearchLast4() {
+    const researchKeys = await getResearchKeys();
+    setTavilyLast4(researchKeys.tavilyKey ? researchKeys.tavilyKey.slice(-4) : null);
+    setFirecrawlLast4(researchKeys.firecrawlKey ? researchKeys.firecrawlKey.slice(-4) : null);
+  }
+
+  async function handleResearchSave() {
+    await runAiGuarded(async () => {
+      // Unlike the model key, a blank research field clears that key.
+      await saveResearchKeys({ tavilyKey: tavilyInput, firecrawlKey: firecrawlInput });
+      setTavilyInput('');
+      setFirecrawlInput('');
+      await refreshResearchLast4();
+      setAiStatus('Saved.');
+    });
+  }
+
+  async function handleResearchClear() {
+    await runAiGuarded(async () => {
+      await saveResearchKeys({ tavilyKey: '', firecrawlKey: '' });
+      setTavilyInput('');
+      setFirecrawlInput('');
+      setTavilyLast4(null);
+      setFirecrawlLast4(null);
+      setAiStatus('Cleared.');
+    });
   }
 
   async function handleAiSave() {
@@ -349,7 +392,7 @@ export default function SettingsScreen() {
         <ThemedText type="subtitle">AI coach</ThemedText>
       </View>
       <ThemedText themeColor="textSecondary">
-        Your training data only ever goes to this endpoint.
+        Your training data only ever goes to this endpoint. Research queries — and only what&apos;s needed — also go to Tavily/Firecrawl.
       </ThemedText>
       {aiPersisted === false ? (
         <ThemedText themeColor="textSecondary">
@@ -401,6 +444,48 @@ export default function SettingsScreen() {
           onPress={() => void handleAiTest()}
         />
         <AppButton label="Clear" variant="danger" disabled={aiBusy} onPress={() => void handleAiClear()} />
+      </Card>
+      <Card>
+        <ThemedText themeColor="textSecondary">
+          Optional. Leave a field blank to clear that key.
+        </ThemedText>
+        {tavilyLast4 ? (
+          <ThemedText themeColor="textSecondary">Tavily saved ····{tavilyLast4}</ThemedText>
+        ) : null}
+        <AppTextInput
+          label="Tavily API key (optional)"
+          accessibilityLabel="Tavily API key"
+          placeholder={tavilyLast4 ? 'Enter a new key to replace it' : 'Tavily API key'}
+          value={tavilyInput}
+          onChangeText={setTavilyInput}
+          autoCapitalize="none"
+          autoCorrect={false}
+          secureTextEntry
+        />
+        {firecrawlLast4 ? (
+          <ThemedText themeColor="textSecondary">Firecrawl saved ····{firecrawlLast4}</ThemedText>
+        ) : null}
+        <AppTextInput
+          label="Firecrawl API key (optional)"
+          accessibilityLabel="Firecrawl API key"
+          placeholder={firecrawlLast4 ? 'Enter a new key to replace it' : 'Firecrawl API key'}
+          value={firecrawlInput}
+          onChangeText={setFirecrawlInput}
+          autoCapitalize="none"
+          autoCorrect={false}
+          secureTextEntry
+        />
+        <AppButton
+          label={aiBusy ? 'Working…' : 'Save research keys'}
+          disabled={aiBusy}
+          onPress={() => void handleResearchSave()}
+        />
+        <AppButton
+          label="Clear research keys"
+          variant="danger"
+          disabled={aiBusy}
+          onPress={() => void handleResearchClear()}
+        />
       </Card>
 
       {aiError ? (
