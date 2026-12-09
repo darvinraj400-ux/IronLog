@@ -66,3 +66,22 @@ first, the model answers from the results, citations are mandatory.
 ## Left to the builder
 Exact snippet caps, citation rendering details, source-viewer layout,
 toggle placement, test-connection semantics for research keys (left out).
+
+## Builder-check resolutions (my calls — correct me)
+- Query = raw message text plus the active goal line if one exists; history
+  stays out of the query. Relevance without leaking training data.
+- Tavily receives the query only. Firecrawl receives the tapped URL only.
+  The model receives snippets plus the normal snapshot.
+- Research ON with blank keys: send proceeds data-only with an inline
+  one-tap prompt to add keys in Settings (never a silent pass, never a
+  hard block).
+- Toggle is `useState(true)` per screen mount — no persistence, matching
+  in-memory history; toggling mid-chat affects subsequent sends only.
+- Citations are 1:1 ordered refs into the injected results; the Sources
+  card lists cited results in citation order; out-of-range numbers are
+  dropped from the card.
+- Degraded mode sends the same prompt minus the `## Web sources` block
+  plus an explicit "state this is unverified" rule; search failure
+  auto-falls-back, never blocks the model call.
+- Citation taps scrape only URLs from that message's injected result set;
+  model-emitted URLs outside the set are not fetched.
