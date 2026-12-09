@@ -393,7 +393,10 @@ export default function CoachScreen() {
           }
         } else {
           setKeyPromptVisible(true);
+          system += `\n\n${UNVERIFIED_RULE}`;
         }
+      } else {
+        system += `\n\n${UNVERIFIED_RULE}`;
       }
       const reply = await sendCoachMessage({
         url: config.baseUrl,
