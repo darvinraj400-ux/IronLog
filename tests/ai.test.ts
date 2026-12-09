@@ -16,6 +16,7 @@ import { buildCoachContext } from '../src/ai/coach-context.ts';
 import { sendCoachMessage } from '../src/ai/coach-client.ts';
 import { matchExerciseName, parseIronlogPlan, buildRoutineInput } from '../src/ai/plan.ts';
 import { migrateDatabase } from '../src/database/migrations.ts';
+import { buildResearchQuery, citeSources, formatSourcesBlock, searchTavily } from '../src/ai/research.ts';
 import {
   createCustomExercise,
   listActiveExercises,
@@ -279,4 +280,77 @@ test('research key errors never include the key', async () => {
   // omitted fields are a no-op and never reject
   await saveResearchKeys({});
   assert.deepEqual(await getResearchKeys(), { tavilyKey: null, firecrawlKey: null });
+});
+
+test('tavily search maps results and guards the payload', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  let capturedUrl = '';
+  let capturedBody: unknown = null;
+  let capturedHeaders: HeadersInit | undefined;
+  const stubFetch = (handler: (url: string, init: RequestInit) => unknown) => {
+    globalThis.fetch = (async (url: any, init: any) => handler(String(url), init)) as typeof fetch;
+  };
+  stubFetch((url, init) => {
+    capturedUrl = url;
+    capturedHeaders = init?.headers;
+    capturedBody = JSON.parse(String(init?.body));
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        results: [{ title: 'Protein Guide', url: '...', content: 'Eat enough protein.', published_date: null }],
+      }),
+    };
+  });
+  const results = await searchTavily({ key: 'k', query: 'protein target' });
+  assert.equal(results[0]?.url, '...');
+  assert.equal(capturedUrl, 'https://api.tavily.com/search');
+  const headers = new Headers(capturedHeaders);
+  assert.equal(headers.get('Authorization'), 'Bearer k');
+  assert.deepEqual(capturedBody, {
+    query: 'protein target',
+    max_results: 5,
+    search_depth: 'basic',
+    include_answer: false,
+  });
+  assert.ok(!(JSON.stringify(capturedBody).includes('Bench Press')), 'query only, no training data');
+
+  stubFetch(() => {
+    throw new TypeError('fetch failed');
+  });
+  await assert.rejects(searchTavily({ key: 'k', query: 'q' }), /unreachable/);
+
+  stubFetch(() => ({ ok: false, status: 401, json: async () => ({}) }));
+  await assert.rejects(searchTavily({ key: 'k', query: 'q' }), /rejected/);
+
+  stubFetch(() => ({
+    ok: true,
+    status: 200,
+    json: async () => ({ results: [] }),
+  }));
+  assert.deepEqual(await searchTavily({ key: 'k', query: 'q' }), []);
+});
+
+test('citation mapping keeps order and drops bad refs', () => {
+  const a = { title: 'A', url: 'https://a', snippet: 'sa', publishedDate: null };
+  const b = { title: 'B', url: 'https://b', snippet: 'sb', publishedDate: null };
+  const c = { title: 'C', url: 'https://c', snippet: 'sc', publishedDate: null };
+  const cited = citeSources('See [2] and [9] and [0]', [a, b, c]);
+  assert.deepEqual(cited, [b]);
+});
+
+test('research query appends the goal line only', () => {
+  assert.equal(buildResearchQuery('how much protein?', 'Gain muscle'), 'how much protein?\nGoal: Gain muscle');
+  assert.equal(buildResearchQuery('hi', null), 'hi');
+});
+
+test('sources block numbers entries with dates', () => {
+  const block = formatSourcesBlock([
+    { title: 'A', url: 'https://a', snippet: 'sa', publishedDate: '2026-01-01' },
+  ]);
+  assert.ok(block.startsWith('## Web sources'));
+  assert.ok(block.includes('[1] A'));
 });
