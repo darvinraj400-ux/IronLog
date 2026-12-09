@@ -3,6 +3,8 @@ import type * as SecureStore from 'expo-secure-store';
 const BASE_URL_KEY = 'ironlog.ai.baseUrl';
 const MODEL_KEY = 'ironlog.ai.model';
 const KEY_KEY = 'ironlog.ai.key';
+const TAVILY_KEY = 'ironlog.ai.tavilyKey';
+const FIRECRAWL_KEY = 'ironlog.ai.firecrawlKey';
 
 const CHAT_COMPLETIONS_SUFFIX = '/chat/completions';
 
@@ -104,4 +106,27 @@ export async function clearEndpointConfig(): Promise<void> {
 
 export async function readEndpointKey(): Promise<string | null> {
   return readItem(KEY_KEY);
+}
+
+export async function getResearchKeys(): Promise<{ tavilyKey: string | null; firecrawlKey: string | null }> {
+  const [tavilyKey, firecrawlKey] = await Promise.all([readItem(TAVILY_KEY), readItem(FIRECRAWL_KEY)]);
+  return { tavilyKey, firecrawlKey };
+}
+
+export async function saveResearchKeys(input: { tavilyKey?: string; firecrawlKey?: string }): Promise<void> {
+  // Blank clears that key, omitted leaves it untouched; keys are optional so
+  // blanks never throw. Error names the operation, never the value.
+  const saveOne = async (storageKey: string, value: string | undefined): Promise<void> => {
+    if (value === undefined) return;
+    if (value.trim()) {
+      await writeItem(storageKey, value);
+    } else {
+      await removeItem(storageKey);
+    }
+  };
+  try {
+    await Promise.all([saveOne(TAVILY_KEY, input.tavilyKey), saveOne(FIRECRAWL_KEY, input.firecrawlKey)]);
+  } catch {
+    throw new Error('Could not save the research keys.');
+  }
 }

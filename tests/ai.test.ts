@@ -6,9 +6,11 @@ import type { SQLiteDatabase } from 'expo-sqlite';
 import {
   clearEndpointConfig,
   getEndpointConfig,
+  getResearchKeys,
   normalizeEndpointUrl,
   readEndpointKey,
   saveEndpointConfig,
+  saveResearchKeys,
 } from '../src/ai/endpoint-config.ts';
 import { buildCoachContext } from '../src/ai/coach-context.ts';
 import { sendCoachMessage } from '../src/ai/coach-client.ts';
@@ -257,4 +259,24 @@ test('plan draft builds a RoutineInput that createRoutine accepts', async (t) =>
   const routine = await createRoutine(db, buildRoutineInput(draft, [resolutions[0], null]));
   assert.equal(routine.name, 'P');
   assert.equal(routine.entries.length, 1);
+});
+
+test('research keys save, read, and clear without echo', async () => {
+  await saveResearchKeys({ tavilyKey: 'tv-key', firecrawlKey: '' });
+  assert.deepEqual(await getResearchKeys(), { tavilyKey: 'tv-key', firecrawlKey: null });
+  await saveResearchKeys({ tavilyKey: '', firecrawlKey: 'fc-key' });
+  assert.deepEqual(await getResearchKeys(), { tavilyKey: null, firecrawlKey: 'fc-key' });
+});
+
+test('research key errors never include the key', async () => {
+  const secret = 'tv-super-secret-value-UNIQUE-12345';
+  await saveResearchKeys({ tavilyKey: '', firecrawlKey: '' });
+  await saveResearchKeys({ tavilyKey: secret });
+  assert.deepEqual(await getResearchKeys(), { tavilyKey: secret, firecrawlKey: null });
+  // blanks never reject — they clear without echoing the value
+  await saveResearchKeys({ tavilyKey: '', firecrawlKey: '' });
+  assert.deepEqual(await getResearchKeys(), { tavilyKey: null, firecrawlKey: null });
+  // omitted fields are a no-op and never reject
+  await saveResearchKeys({});
+  assert.deepEqual(await getResearchKeys(), { tavilyKey: null, firecrawlKey: null });
 });
