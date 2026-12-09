@@ -121,8 +121,13 @@ export default function SettingsScreen() {
 
   async function handleResearchSave() {
     await runAiGuarded(async () => {
-      // Unlike the model key, a blank research field clears that key.
-      await saveResearchKeys({ tavilyKey: tavilyInput, firecrawlKey: firecrawlInput });
+      // A blank field keeps its stored key (same rule as the model key), so
+      // updating one key never wipes the other. Use Clear to remove keys.
+      const stored = await getResearchKeys();
+      await saveResearchKeys({
+        tavilyKey: tavilyInput.trim().length > 0 ? tavilyInput : (stored.tavilyKey ?? ''),
+        firecrawlKey: firecrawlInput.trim().length > 0 ? firecrawlInput : (stored.firecrawlKey ?? ''),
+      });
       setTavilyInput('');
       setFirecrawlInput('');
       await refreshResearchLast4();
@@ -447,7 +452,7 @@ export default function SettingsScreen() {
       </Card>
       <Card>
         <ThemedText themeColor="textSecondary">
-          Optional. Leave a field blank to clear that key.
+          Optional. A blank field keeps its stored key. Clear removes both keys.
         </ThemedText>
         {tavilyLast4 ? (
           <ThemedText themeColor="textSecondary">Tavily saved ····{tavilyLast4}</ThemedText>
