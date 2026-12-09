@@ -55,6 +55,19 @@ export function buildGroundedPrompt(sources: WebSource[]): {
   };
 }
 
+// Pure empty-vs-nonempty branch for the coach prompt: empty results carry
+// no grounding, so fall back to the unverified rule with a notice; otherwise
+// cite the sources block. handleSend injects `rule` into the system prompt.
+export function researchPromptFor(sources: WebSource[]): {
+  rule: string;
+  notice: string | null;
+} {
+  if (sources.length === 0) {
+    return { rule: UNVERIFIED_RULE, notice: 'No web sources found. This answer is unverified.' };
+  }
+  return { rule: `${formatSourcesBlock(sources)}\n${CITATION_RULE}`, notice: null };
+}
+
 export async function searchTavily(input: {
   backendUrl: string;
   backendKey: string;

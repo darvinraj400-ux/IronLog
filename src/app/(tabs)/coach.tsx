@@ -4,18 +4,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Switch, View } from 'react-native';
 
 import { buildCoachContext, type CoachContext } from '@/ai/coach-context';
-import {
-  getEndpointConfig,
-  getResearchKeys,
-  readEndpointKey,
-  type EndpointConfig,
-} from '@/ai/endpoint-config';
+import { getBackendConfig, readBackendKey, type BackendConfig } from '@/ai/endpoint-config';
 import { sendCoachMessage } from '@/ai/coach-client';
 import { extractSource } from '@/ai/extract';
 import {
-  buildGroundedPrompt,
   buildResearchQuery,
   citeSources,
+  researchPromptFor,
   searchTavily,
   UNVERIFIED_RULE,
   type WebSource,
@@ -311,7 +306,7 @@ function SourcesCard({
 
 export default function CoachScreen() {
   const db = useSQLiteContext();
-  const [config, setConfig] = useState<EndpointConfig | null>(null);
+  const [config, setConfig] = useState<BackendConfig | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [pending, setPending] = useState(false);
@@ -321,7 +316,6 @@ export default function CoachScreen() {
   const [goalError, setGoalError] = useState<string | null>(null);
   const [goalBusy, setGoalBusy] = useState(false);
   const [researchOn, setResearchOn] = useState(true);
-  const [keyPromptVisible, setKeyPromptVisible] = useState(false);
   const [researchNotice, setResearchNotice] = useState<string | null>(null);
   const [sourceView, setSourceView] = useState<{ title: string; url: string } | null>(null);
   const [sourceText, setSourceText] = useState<string | null>(null);
@@ -330,15 +324,14 @@ export default function CoachScreen() {
   const sendBusyRef = useRef(false);
   const requestId = useRef(0);
 
-  const configured =
-    config !== null && config.baseUrl.trim() !== '' && config.model.trim() !== '' && config.hasKey;
+  const configured = config !== null && config.baseUrl.trim() !== '';
 
   const loadCoach = useCallback(async () => {
     const request = ++requestId.current;
     try {
-      const [endpoint, goalRows] = await Promise.all([getEndpointConfig(), listGoals(db)]);
+      const [backend, goalRows] = await Promise.all([getBackendConfig(), listGoals(db)]);
       if (request === requestId.current) {
-        setConfig(endpoint);
+        setConfig(backend);
         setGoals(goalRows);
       }
     } catch {
@@ -346,7 +339,7 @@ export default function CoachScreen() {
       // load failure can't leave an infinite spinner. Chat send surfaces
       // errors per attempt.
       if (request === requestId.current) {
-        setConfig({ baseUrl: '', model: '', hasKey: false, persisted: false });
+        setConfig({ baseUrl: '', provider: '', model: '', hasBackendKey: false, persisted: false });
         setGoals((current) => current ?? []);
       }
     }
@@ -369,38 +362,33 @@ export default function CoachScreen() {
     setPending(true);
     setSendError(null);
     setResearchNotice(null);
-    setKeyPromptVisible(false);
     try {
-      const [context, key] = await Promise.all([buildCoachContext(db), readEndpointKey()]);
+      const [context, key] = await Promise.all([buildCoachContext(db), readBackendKey()]);
       let system = `${SYSTEM_PROMPT}\n\nUser training data snapshot:\n${formatSnapshot(context)}`;
       let sources: WebSource[] = [];
       if (researchOn) {
-        const researchKeys = await getResearchKeys();
-        if (researchKeys.tavilyKey) {
-          try {
-            sources = await searchTavily({
-              key: researchKeys.tavilyKey,
-              query: buildResearchQuery(text, goals?.[0]?.text ?? null),
-            });
-            const grounded = buildGroundedPrompt(sources);
-            if (grounded.notice) setResearchNotice(grounded.notice);
-            system += grounded.systemAddition;
-          } catch (err: unknown) {
-            const detail = err instanceof Error ? err.message : 'Research failed.';
-            setResearchNotice(`${detail} This answer is unverified.`);
-            system += `\n\n${UNVERIFIED_RULE}`;
-          }
-        } else {
-          setKeyPromptVisible(true);
+        try {
+          sources = await searchTavily({
+            backendUrl: config.baseUrl,
+            backendKey: key ?? '',
+            query: buildResearchQuery(text, goals?.[0]?.text ?? null),
+          });
+          const prompt = researchPromptFor(sources);
+          if (prompt.notice) setResearchNotice(prompt.notice);
+          system += `\n\n${prompt.rule}`;
+        } catch (err: unknown) {
+          const detail = err instanceof Error ? err.message : 'Research failed.';
+          setResearchNotice(`${detail} This answer is unverified.`);
           system += `\n\n${UNVERIFIED_RULE}`;
         }
       } else {
         system += `\n\n${UNVERIFIED_RULE}`;
       }
       const reply = await sendCoachMessage({
-        url: config.baseUrl,
+        backendUrl: config.baseUrl,
+        backendKey: key ?? '',
+        provider: config.provider,
         model: config.model,
-        key: key ?? '',
         system,
         messages: [...messages, { role: 'user', content: text }],
       });
@@ -425,13 +413,18 @@ export default function CoachScreen() {
     setSourceError(null);
     setSourceBusy(true);
     try {
-      const { firecrawlKey } = await getResearchKeys();
-      if (!firecrawlKey) {
-        setSourceError('Add a Firecrawl key in Settings to read the full page.');
+      const [backend, backendKey] = await Promise.all([getBackendConfig(), readBackendKey()]);
+      if (!backend.baseUrl.trim() || !backendKey) {
+        setSourceError('Add your backend details in Settings to read the full page.');
         return;
       }
       setSourceText(
-        await extractSource({ key: firecrawlKey, url: source.url, allowedUrls }),
+        await extractSource({
+          backendUrl: backend.baseUrl,
+          backendKey,
+          url: source.url,
+          allowedUrls,
+        }),
       );
     } catch (err: unknown) {
       setSourceError(err instanceof Error ? err.message : 'The page could not be read.');
@@ -489,8 +482,8 @@ export default function CoachScreen() {
             <View style={styles.messageText}>
               <ThemedText type="smallBold">Set up your AI coach</ThemedText>
               <ThemedText themeColor="textSecondary">
-                Add your AI endpoint in Settings to start chatting. Your training data only ever
-                goes to that endpoint.
+                Add your backend details in Settings to start chatting. Your training data only ever
+                goes to that backend.
               </ThemedText>
             </View>
           </View>
@@ -499,7 +492,8 @@ export default function CoachScreen() {
       ) : (
         <>
           <ThemedText type="small" themeColor="textSecondary">
-            Model: {config.model} · Your training data only ever goes to this endpoint.
+            Provider: {config.provider || '—'} · Model: {config.model || '—'} · Your training data
+            only ever goes to this backend.
           </ThemedText>
           <View style={styles.row}>
             <ThemedText style={styles.messageText}>Web research</ThemedText>
@@ -540,7 +534,7 @@ export default function CoachScreen() {
                 {message.role === 'assistant' ? (
                   <>
                     <ThemedText type="small" themeColor="textSecondary">
-                      via {config.model}
+                      via {config.model || config.provider || 'backend'}
                     </ThemedText>
                     <PlanDraftCard content={message.content} />
                     {message.sources ? (
@@ -595,22 +589,6 @@ export default function CoachScreen() {
             <ThemedText themeColor="textSecondary" accessibilityRole="alert">
               {researchNotice}
             </ThemedText>
-          ) : null}
-
-          {keyPromptVisible ? (
-            <Card>
-              <View style={styles.messageRow}>
-                <RowIcon name="travel-explore" tone="primary" />
-                <ThemedText style={styles.messageText}>
-                  Add a Tavily key in Settings to ground answers in web sources.
-                </ThemedText>
-              </View>
-              <AppButton
-                label="Open Settings"
-                variant="secondary"
-                onPress={() => router.push('/settings')}
-              />
-            </Card>
           ) : null}
 
           {sendError ? (

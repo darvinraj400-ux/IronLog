@@ -1,6 +1,6 @@
 import { useSQLiteContext } from 'expo-sqlite';
 import { useEffect, useRef, useState } from 'react';
-import { Platform, Share, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Platform, Share, StyleSheet, View } from 'react-native';
 
 import { ThemedText } from '@/components/themed-text';
 import { AppButton } from '@/components/ui/button';
@@ -16,24 +16,13 @@ import {
   previewBackup,
   type ImportSummary,
 } from '@/database/backup';
+import { BackendError, callBackend } from '@/ai/backend-client';
 import {
-  clearEndpointConfig,
-  getEndpointConfig,
-  getResearchKeys,
-  readEndpointKey,
-  saveEndpointConfig,
-  saveResearchKeys,
+  clearBackendConfig,
+  getBackendConfig,
+  readBackendKey,
+  saveBackendConfig,
 } from '@/ai/endpoint-config';
-
-const CHAT_COMPLETIONS_SUFFIX = '/chat/completions';
-
-function toModelsUrl(baseUrl: string): string {
-  const trimmed = baseUrl.trim().replace(/\/+$/, '');
-  const origin = trimmed.endsWith(CHAT_COMPLETIONS_SUFFIX)
-    ? trimmed.slice(0, -CHAT_COMPLETIONS_SUFFIX.length)
-    : trimmed;
-  return `${origin.replace(/\/+$/, '')}/models`;
-}
 
 export default function SettingsScreen() {
   const db = useSQLiteContext();
@@ -48,6 +37,7 @@ export default function SettingsScreen() {
   const busyRef = useRef(false);
 
   const [aiBaseUrl, setAiBaseUrl] = useState('');
+  const [aiProvider, setAiProvider] = useState('');
   const [aiModel, setAiModel] = useState('');
   const [aiKeyInput, setAiKeyInput] = useState('');
   const [aiSavedKeyLast4, setAiSavedKeyLast4] = useState<string | null>(null);
@@ -57,34 +47,27 @@ export default function SettingsScreen() {
   const [aiBusy, setAiBusy] = useState(false);
   const aiBusyRef = useRef(false);
 
-  const [tavilyInput, setTavilyInput] = useState('');
-  const [firecrawlInput, setFirecrawlInput] = useState('');
-  const [tavilyLast4, setTavilyLast4] = useState<string | null>(null);
-  const [firecrawlLast4, setFirecrawlLast4] = useState<string | null>(null);
+  const [providers, setProviders] = useState<string[] | null>(null);
+  const [providersError, setProvidersError] = useState<string | null>(null);
+  const [providersBusy, setProvidersBusy] = useState(false);
+  const [providerOpen, setProviderOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const config = await getEndpointConfig();
+        const config = await getBackendConfig();
         if (cancelled) return;
         setAiBaseUrl(config.baseUrl);
+        setAiProvider(config.provider);
         setAiModel(config.model);
         setAiPersisted(config.persisted);
-        if (config.hasKey) {
-          const key = await readEndpointKey();
+        if (config.hasBackendKey) {
+          const key = await readBackendKey();
           if (!cancelled) setAiSavedKeyLast4(key ? key.slice(-4) : null);
         }
       } catch {
         // The section stays usable with empty fields.
-      }
-      try {
-        const researchKeys = await getResearchKeys();
-        if (cancelled) return;
-        setTavilyLast4(researchKeys.tavilyKey ? researchKeys.tavilyKey.slice(-4) : null);
-        setFirecrawlLast4(researchKeys.firecrawlKey ? researchKeys.firecrawlKey.slice(-4) : null);
-      } catch {
-        // Research fields stay usable with empty values.
       }
     })();
     return () => {
@@ -109,51 +92,60 @@ export default function SettingsScreen() {
   }
 
   async function refreshAiSavedKey() {
-    const key = await readEndpointKey();
+    const key = await readBackendKey();
     setAiSavedKeyLast4(key ? key.slice(-4) : null);
   }
 
-  async function refreshResearchLast4() {
-    const researchKeys = await getResearchKeys();
-    setTavilyLast4(researchKeys.tavilyKey ? researchKeys.tavilyKey.slice(-4) : null);
-    setFirecrawlLast4(researchKeys.firecrawlKey ? researchKeys.firecrawlKey.slice(-4) : null);
+  async function loadProviders(): Promise<string[]> {
+    setProvidersBusy(true);
+    setProvidersError(null);
+    try {
+      const baseUrl = aiBaseUrl.trim();
+      const key = aiKeyInput.trim().length > 0 ? aiKeyInput : ((await readBackendKey()) ?? '');
+      if (!baseUrl || !key) {
+        throw new Error('Save the backend details first, then test the connection.');
+      }
+      const data = await callBackend({ baseUrl, backendKey: key, path: '/api/providers' });
+      const list = (data as { providers?: unknown } | null)?.providers;
+      if (!Array.isArray(list) || !list.every((item) => typeof item === 'string')) {
+        throw new BackendError('The backend reply was not usable.');
+      }
+      setProviders(list);
+      return list;
+    } catch (err: unknown) {
+      setProviders(null);
+      const message = err instanceof Error ? err.message : 'Could not load providers.';
+      setProvidersError(message);
+      throw err instanceof Error ? err : new Error(message);
+    } finally {
+      setProvidersBusy(false);
+    }
   }
 
-  async function handleResearchSave() {
-    await runAiGuarded(async () => {
-      // A blank field keeps its stored key (same rule as the model key), so
-      // updating one key never wipes the other. Use Clear to remove keys.
-      const stored = await getResearchKeys();
-      await saveResearchKeys({
-        tavilyKey: tavilyInput.trim().length > 0 ? tavilyInput : (stored.tavilyKey ?? ''),
-        firecrawlKey: firecrawlInput.trim().length > 0 ? firecrawlInput : (stored.firecrawlKey ?? ''),
+  function handleToggleProviders() {
+    const next = !providerOpen;
+    setProviderOpen(next);
+    if (next && providers === null && !providersBusy) {
+      void loadProviders().catch(() => {
+        // The dropdown shows the error with a manual Retry button.
       });
-      setTavilyInput('');
-      setFirecrawlInput('');
-      await refreshResearchLast4();
-      setAiStatus('Saved.');
-    });
-  }
-
-  async function handleResearchClear() {
-    await runAiGuarded(async () => {
-      await saveResearchKeys({ tavilyKey: '', firecrawlKey: '' });
-      setTavilyInput('');
-      setFirecrawlInput('');
-      setTavilyLast4(null);
-      setFirecrawlLast4(null);
-      setAiStatus('Cleared.');
-    });
+    }
   }
 
   async function handleAiSave() {
     await runAiGuarded(async () => {
       // Keep the stored key when the field is left blank so editing the
-      // URL or model does not force re-typing it. The full key is never rendered.
-      const key = aiKeyInput.trim().length > 0 ? aiKeyInput : ((await readEndpointKey()) ?? '');
-      await saveEndpointConfig({ baseUrl: aiBaseUrl, model: aiModel, key });
-      const config = await getEndpointConfig();
+      // URL, provider, or model does not force re-typing it. The full key is never rendered.
+      const key = aiKeyInput.trim().length > 0 ? aiKeyInput : ((await readBackendKey()) ?? '');
+      await saveBackendConfig({
+        baseUrl: aiBaseUrl,
+        backendKey: key,
+        provider: aiProvider,
+        model: aiModel,
+      });
+      const config = await getBackendConfig();
       setAiBaseUrl(config.baseUrl);
+      setAiProvider(config.provider);
       setAiModel(config.model);
       setAiPersisted(config.persisted);
       setAiKeyInput('');
@@ -164,45 +156,26 @@ export default function SettingsScreen() {
 
   async function handleAiClear() {
     await runAiGuarded(async () => {
-      await clearEndpointConfig();
+      await clearBackendConfig();
       setAiBaseUrl('');
+      setAiProvider('');
       setAiModel('');
       setAiKeyInput('');
       setAiSavedKeyLast4(null);
+      setProviders(null);
+      setProvidersError(null);
+      setProviderOpen(false);
       setAiStatus('Cleared.');
     });
   }
 
   async function handleAiTest() {
     await runAiGuarded(async () => {
-      const baseUrl = aiBaseUrl.trim();
-      const key = aiKeyInput.trim().length > 0 ? aiKeyInput : ((await readEndpointKey()) ?? '');
-      if (!baseUrl || !key) {
-        throw new Error('Save the endpoint details first, then test the connection.');
-      }
-      let modelsUrl: string;
-      try {
-        modelsUrl = toModelsUrl(baseUrl);
-        // Throws on malformed URLs before any request is made.
-        new URL(modelsUrl);
-      } catch {
-        throw new Error("That base URL doesn't look valid. Check it and try again.");
-      }
-      let response: Response;
-      try {
-        response = await fetch(modelsUrl, { headers: { Authorization: `Bearer ${key}` } });
-      } catch {
-        throw new Error('Could not reach the endpoint. Check the base URL and try again.');
-      }
-      if (response.ok) {
-        setAiStatus('Connected.');
-        return;
-      }
-      if (response.status === 401 || response.status === 403) {
-        throw new Error('The endpoint rejected the API key. Check the key and try again.');
-      }
-      throw new Error(
-        `The endpoint returned status ${response.status}. Check the base URL and try again.`,
+      const list = await loadProviders();
+      setAiStatus(
+        list.length > 0
+          ? `Connected. Found ${list.length} provider${list.length === 1 ? '' : 's'}.`
+          : 'Connected. No providers are configured on the backend.',
       );
     });
   }
@@ -397,7 +370,12 @@ export default function SettingsScreen() {
         <ThemedText type="subtitle">AI coach</ThemedText>
       </View>
       <ThemedText themeColor="textSecondary">
-        Your training data only ever goes to this endpoint. Research queries — and only what&apos;s needed — also go to Tavily/Firecrawl.
+        Your training data and research queries only ever go to this backend. Provider keys live
+        on the backend, never on this device.
+      </ThemedText>
+      <ThemedText themeColor="textSecondary">
+        Switched from direct provider keys? Your old provider and research keys stay on this
+        device but are no longer read — everything now goes through the backend.
       </ThemedText>
       {aiPersisted === false ? (
         <ThemedText themeColor="textSecondary">
@@ -406,15 +384,73 @@ export default function SettingsScreen() {
       ) : null}
       <Card>
         <AppTextInput
-          label="Base URL"
-          accessibilityLabel="AI base URL"
-          placeholder="https://api.openai.com/v1"
+          label="Backend URL"
+          accessibilityLabel="Backend URL"
+          placeholder="https://your-backend.vercel.app"
           value={aiBaseUrl}
           onChangeText={setAiBaseUrl}
           autoCapitalize="none"
           autoCorrect={false}
           keyboardType="url"
         />
+        {aiSavedKeyLast4 ? (
+          <ThemedText themeColor="textSecondary">Saved ····{aiSavedKeyLast4}</ThemedText>
+        ) : null}
+        <AppTextInput
+          label="Backend key"
+          accessibilityLabel="Backend key"
+          placeholder={aiSavedKeyLast4 ? 'Enter a new key to replace it' : 'Backend key'}
+          value={aiKeyInput}
+          onChangeText={setAiKeyInput}
+          autoCapitalize="none"
+          autoCorrect={false}
+          secureTextEntry
+        />
+        <ThemedText type="smallBold">Provider</ThemedText>
+        <AppButton
+          label={aiProvider ? `Provider: ${aiProvider}` : 'Choose provider…'}
+          variant="secondary"
+          disabled={aiBusy || providersBusy}
+          onPress={handleToggleProviders}
+        />
+        {providerOpen ? (
+          <View style={styles.providerList}>
+            {providersBusy ? <ActivityIndicator /> : null}
+            {providersError && !providersBusy ? (
+              <>
+                <ThemedText themeColor="danger" accessibilityRole="alert">
+                  {providersError}
+                </ThemedText>
+                <AppButton
+                  label="Retry"
+                  variant="secondary"
+                  disabled={providersBusy}
+                  onPress={() => void loadProviders().catch(() => {})}
+                />
+              </>
+            ) : null}
+            {(providers ?? []).map((name) => (
+              <AppButton
+                key={name}
+                label={name}
+                variant={name === aiProvider ? 'primary' : 'secondary'}
+                disabled={aiBusy || providersBusy}
+                onPress={() => {
+                  setAiProvider(name);
+                  setProviderOpen(false);
+                }}
+              />
+            ))}
+            {providers && !providersBusy && !providersError ? (
+              <AppButton
+                label="Refresh"
+                variant="secondary"
+                disabled={providersBusy}
+                onPress={() => void loadProviders().catch(() => {})}
+              />
+            ) : null}
+          </View>
+        ) : null}
         <AppTextInput
           label="Model"
           accessibilityLabel="AI model"
@@ -423,19 +459,6 @@ export default function SettingsScreen() {
           onChangeText={setAiModel}
           autoCapitalize="none"
           autoCorrect={false}
-        />
-        {aiSavedKeyLast4 ? (
-          <ThemedText themeColor="textSecondary">Saved ····{aiSavedKeyLast4}</ThemedText>
-        ) : null}
-        <AppTextInput
-          label="API key"
-          accessibilityLabel="AI API key"
-          placeholder={aiSavedKeyLast4 ? 'Enter a new key to replace it' : 'API key'}
-          value={aiKeyInput}
-          onChangeText={setAiKeyInput}
-          autoCapitalize="none"
-          autoCorrect={false}
-          secureTextEntry
         />
         <AppButton
           label={aiBusy ? 'Working…' : 'Save'}
@@ -449,48 +472,6 @@ export default function SettingsScreen() {
           onPress={() => void handleAiTest()}
         />
         <AppButton label="Clear" variant="danger" disabled={aiBusy} onPress={() => void handleAiClear()} />
-      </Card>
-      <Card>
-        <ThemedText themeColor="textSecondary">
-          Optional. A blank field keeps its stored key. Clear removes both keys.
-        </ThemedText>
-        {tavilyLast4 ? (
-          <ThemedText themeColor="textSecondary">Tavily saved ····{tavilyLast4}</ThemedText>
-        ) : null}
-        <AppTextInput
-          label="Tavily API key (optional)"
-          accessibilityLabel="Tavily API key"
-          placeholder={tavilyLast4 ? 'Enter a new key to replace it' : 'Tavily API key'}
-          value={tavilyInput}
-          onChangeText={setTavilyInput}
-          autoCapitalize="none"
-          autoCorrect={false}
-          secureTextEntry
-        />
-        {firecrawlLast4 ? (
-          <ThemedText themeColor="textSecondary">Firecrawl saved ····{firecrawlLast4}</ThemedText>
-        ) : null}
-        <AppTextInput
-          label="Firecrawl API key (optional)"
-          accessibilityLabel="Firecrawl API key"
-          placeholder={firecrawlLast4 ? 'Enter a new key to replace it' : 'Firecrawl API key'}
-          value={firecrawlInput}
-          onChangeText={setFirecrawlInput}
-          autoCapitalize="none"
-          autoCorrect={false}
-          secureTextEntry
-        />
-        <AppButton
-          label={aiBusy ? 'Working…' : 'Save research keys'}
-          disabled={aiBusy}
-          onPress={() => void handleResearchSave()}
-        />
-        <AppButton
-          label="Clear research keys"
-          variant="danger"
-          disabled={aiBusy}
-          onPress={() => void handleResearchClear()}
-        />
       </Card>
 
       {aiError ? (
@@ -508,6 +489,9 @@ const styles = StyleSheet.create({
   tallInput: {
     minHeight: 160,
     textAlignVertical: 'top',
+  },
+  providerList: {
+    gap: Spacing.two,
   },
   sectionHeader: {
     alignItems: 'center',

@@ -21,7 +21,7 @@ import { buildCoachContext } from '../src/ai/coach-context.ts';
 import { sendCoachMessage } from '../src/ai/coach-client.ts';
 import { matchExerciseName, parseIronlogPlan, buildRoutineInput } from '../src/ai/plan.ts';
 import { migrateDatabase } from '../src/database/migrations.ts';
-import { buildGroundedPrompt, buildResearchQuery, citeSources, CITATION_RULE, formatSourcesBlock, searchTavily, UNVERIFIED_RULE } from '../src/ai/research.ts';
+import { buildGroundedPrompt, buildResearchQuery, citeSources, CITATION_RULE, formatSourcesBlock, researchPromptFor, searchTavily, UNVERIFIED_RULE } from '../src/ai/research.ts';
 import { extractSource } from '../src/ai/extract.ts';
 import {
   createCustomExercise,
@@ -588,4 +588,96 @@ test('blank backend base URL is rejected without echoing input', async () => {
   );
   assert.match(error.message, /base URL/);
   assert.doesNotMatch(error.message, /UNIQUE-BACKEND-VALUE/);
+});
+
+test('backend config stores provider and model, clear wipes all four', async () => {
+  await saveBackendConfig({
+    baseUrl: 'https://backend.example///',
+    backendKey: 'bk',
+    provider: '  openai  ',
+    model: '  gpt-4o-mini  ',
+  });
+  assert.deepEqual(await getBackendConfig(), {
+    baseUrl: 'https://backend.example',
+    provider: 'openai',
+    model: 'gpt-4o-mini',
+    hasBackendKey: true,
+    persisted: false,
+  });
+  // Omitted provider/model keep the stored values; a blank key keeps the key.
+  await saveBackendConfig({ baseUrl: 'https://backend.example', backendKey: '   ' });
+  const kept = await getBackendConfig();
+  assert.equal(kept.provider, 'openai');
+  assert.equal(kept.model, 'gpt-4o-mini');
+  assert.equal(kept.hasBackendKey, true);
+  // Defined-but-blank clears that field.
+  await saveBackendConfig({ baseUrl: 'https://backend.example', backendKey: 'bk', provider: '', model: '' });
+  const clearedFields = await getBackendConfig();
+  assert.equal(clearedFields.provider, '');
+  assert.equal(clearedFields.model, '');
+  assert.equal(clearedFields.hasBackendKey, true);
+  await clearBackendConfig();
+  assert.deepEqual(await getBackendConfig(), {
+    baseUrl: '',
+    provider: '',
+    model: '',
+    hasBackendKey: false,
+    persisted: false,
+  });
+  assert.equal(await readBackendKey(), null);
+});
+
+test('research prompt helper branches on empty sources', () => {
+  const empty = researchPromptFor([]);
+  assert.equal(empty.rule, UNVERIFIED_RULE);
+  assert.ok(empty.notice);
+
+  const grounded = researchPromptFor([
+    { title: 'A', url: 'https://a', snippet: 'sa', publishedDate: null },
+  ]);
+  assert.ok(grounded.rule.includes(CITATION_RULE));
+  assert.ok(grounded.rule.includes('## Web sources'));
+  assert.equal(grounded.notice, null);
+});
+
+test('backend config provider and model pass through to the chat body', async (t) => {
+  const originalFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = originalFetch;
+  });
+  await saveBackendConfig({
+    baseUrl: 'https://backend.example/',
+    backendKey: 'bk',
+    provider: 'openai',
+    model: 'm',
+  });
+  const config = await getBackendConfig();
+  assert.equal(config.baseUrl, 'https://backend.example');
+  assert.equal(config.provider, 'openai');
+  assert.equal(config.model, 'm');
+  const backendKey = await readBackendKey();
+
+  let capturedBody: unknown = null;
+  globalThis.fetch = (async (_url: any, init: any) => {
+    capturedBody = JSON.parse(String(init?.body));
+    return { ok: true, status: 200, json: async () => ({ reply: 'hi' }) };
+  }) as typeof fetch;
+  assert.equal(
+    await sendCoachMessage({
+      backendUrl: config.baseUrl,
+      backendKey: backendKey ?? '',
+      provider: config.provider,
+      model: config.model,
+      system: 's',
+      messages: [{ role: 'user', content: 'q' }],
+    }),
+    'hi',
+  );
+  assert.deepEqual(capturedBody, {
+    provider: 'openai',
+    model: 'm',
+    system: 's',
+    messages: [{ role: 'user', content: 'q' }],
+  });
+  await clearBackendConfig();
 });

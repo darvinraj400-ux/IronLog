@@ -7,6 +7,8 @@ const TAVILY_KEY = 'ironlog.ai.tavilyKey';
 const FIRECRAWL_KEY = 'ironlog.ai.firecrawlKey';
 const BACKEND_URL_KEY = 'ironlog.ai.backendUrl';
 const BACKEND_KEY_KEY = 'ironlog.ai.backendKey';
+const BACKEND_PROVIDER_KEY = 'ironlog.ai.backendProvider';
+const BACKEND_MODEL_KEY = 'ironlog.ai.backendModel';
 
 const CHAT_COMPLETIONS_SUFFIX = '/chat/completions';
 
@@ -19,6 +21,8 @@ export interface EndpointConfig {
 
 export interface BackendConfig {
   baseUrl: string;
+  provider: string;
+  model: string;
   hasBackendKey: boolean;
   persisted: boolean;
 }
@@ -117,9 +121,16 @@ export async function readEndpointKey(): Promise<string | null> {
 }
 
 export async function getBackendConfig(): Promise<BackendConfig> {
-  const [baseUrl, backendKey] = await Promise.all([readItem(BACKEND_URL_KEY), readItem(BACKEND_KEY_KEY)]);
+  const [baseUrl, backendKey, provider, model] = await Promise.all([
+    readItem(BACKEND_URL_KEY),
+    readItem(BACKEND_KEY_KEY),
+    readItem(BACKEND_PROVIDER_KEY),
+    readItem(BACKEND_MODEL_KEY),
+  ]);
   return {
     baseUrl: baseUrl ?? '',
+    provider: provider ?? '',
+    model: model ?? '',
     hasBackendKey: (backendKey ?? '').length > 0,
     persisted: await secureStoreAvailable(),
   };
@@ -128,6 +139,8 @@ export async function getBackendConfig(): Promise<BackendConfig> {
 export async function saveBackendConfig(input: {
   baseUrl: string;
   backendKey: string;
+  provider?: string;
+  model?: string;
 }): Promise<void> {
   // Error messages name the field, never the value, so secrets can't leak.
   if (!input.baseUrl.trim()) {
@@ -139,10 +152,33 @@ export async function saveBackendConfig(input: {
   if (input.backendKey.trim()) {
     await writeItem(BACKEND_KEY_KEY, input.backendKey.trim());
   }
+  // Omitted keeps the stored value; a defined value (even blank) replaces it
+  // so clearing the provider/model field and saving clears the stored one.
+  if (input.provider !== undefined) {
+    const provider = input.provider.trim();
+    if (provider) {
+      await writeItem(BACKEND_PROVIDER_KEY, provider);
+    } else {
+      await removeItem(BACKEND_PROVIDER_KEY);
+    }
+  }
+  if (input.model !== undefined) {
+    const model = input.model.trim();
+    if (model) {
+      await writeItem(BACKEND_MODEL_KEY, model);
+    } else {
+      await removeItem(BACKEND_MODEL_KEY);
+    }
+  }
 }
 
 export async function clearBackendConfig(): Promise<void> {
-  await Promise.all([removeItem(BACKEND_URL_KEY), removeItem(BACKEND_KEY_KEY)]);
+  await Promise.all([
+    removeItem(BACKEND_URL_KEY),
+    removeItem(BACKEND_KEY_KEY),
+    removeItem(BACKEND_PROVIDER_KEY),
+    removeItem(BACKEND_MODEL_KEY),
+  ]);
 }
 
 export async function readBackendKey(): Promise<string | null> {
