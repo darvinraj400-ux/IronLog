@@ -324,7 +324,11 @@ export default function CoachScreen() {
   const sendBusyRef = useRef(false);
   const requestId = useRef(0);
 
-  const configured = config !== null && config.baseUrl.trim() !== '';
+  const configured =
+    config !== null &&
+    config.baseUrl.trim() !== '' &&
+    config.provider.trim() !== '' &&
+    config.model.trim() !== '';
 
   const loadCoach = useCallback(async () => {
     const request = ++requestId.current;

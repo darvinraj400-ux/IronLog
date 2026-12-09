@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { requireAuth } from '../lib/auth.ts';
 import { HttpError, toEnvelope } from '../lib/errors.ts';
 import { getProvider } from '../lib/providers.ts';
@@ -57,6 +58,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
 
   try {
     const config = getProvider(provider);
+    // OpenAI-compatible shape: the system prompt travels as the leading
+    // messages entry, and each upstream call mints a fresh session id.
+    const upstreamMessages =
+      system === undefined ? messages : [{ role: 'system', content: system }, ...messages];
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 60_000);
     try {
@@ -65,11 +70,10 @@ export default async function handler(req: ApiRequest, res: ApiResponse): Promis
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${config.apiKey}`,
+          'x-opencode-session': `ses_${randomBytes(16).toString('hex')}`,
           ...config.extraHeaders,
         },
-        body: JSON.stringify(
-          system === undefined ? { model, messages } : { model, system, messages },
-        ),
+        body: JSON.stringify({ model, messages: upstreamMessages }),
         signal: controller.signal,
       });
       if (!upstream.ok) {

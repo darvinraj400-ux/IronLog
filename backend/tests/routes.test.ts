@@ -96,10 +96,14 @@ test('chat forwards through the registry and returns the reply', async (t) => {
       assert.equal(calls.length, 1);
       assert.equal(calls[0]?.url, 'https://api.openai.test/v1/chat/completions');
       assert.equal(calls[0]?.init.headers['Authorization'], 'Bearer sk-test-key');
+      assert.match(calls[0]?.init.headers['x-opencode-session'] ?? '', /^ses_[0-9a-f]{32}$/);
       const sent = JSON.parse(calls[0]?.init.body ?? '{}') as Record<string, unknown>;
       assert.equal(sent['model'], 'gpt-test');
-      assert.equal(sent['system'], 'Be brief.');
-      assert.deepEqual(sent['messages'], [{ role: 'user', content: 'Hi' }]);
+      assert.ok(!('system' in sent), 'system must merge into messages, not ride top-level');
+      assert.deepEqual(sent['messages'], [
+        { role: 'system', content: 'Be brief.' },
+        { role: 'user', content: 'Hi' },
+      ]);
       assert.equal(res.statusCode, 200);
       assert.deepEqual(res.body, { reply: 'Hello there.' });
     },
@@ -212,6 +216,87 @@ test('extract returns markdown for listed urls', async (t) => {
       assert.deepEqual(res.body, { markdown: '# Hello' });
     },
   );
+});
+
+test('chat surfaces unknown provider without calling upstream', async (t) => {
+  const realFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = realFetch;
+  });
+  await withEnv(
+    { APP_SHARED_SECRET: 's3cret', PROVIDER_NOPE_BASE_URL: undefined, PROVIDER_NOPE_KEY: undefined },
+    async () => {
+      let fetchCalls = 0;
+      globalThis.fetch = (async () => {
+        fetchCalls += 1;
+        return okJson({ choices: [{ message: { content: 'x' } }] });
+      }) as unknown as typeof fetch;
+
+      const res = mockRes();
+      await chatHandler(
+        mockReq(
+          { 'x-ironlog-key': 's3cret' },
+          { provider: 'nope', model: 'm', messages: [{ role: 'user', content: 'Hi' }] },
+        ),
+        res,
+      );
+
+      assert.equal(fetchCalls, 0);
+      assert.deepEqual(res.body, {
+        error: { code: 'http_400', message: 'Unknown provider "nope".' },
+      });
+    },
+  );
+});
+
+test('research surfaces unconfigured key without calling upstream', async (t) => {
+  const realFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = realFetch;
+  });
+  await withEnv({ APP_SHARED_SECRET: 's3cret', TAVILY_KEY: undefined }, async () => {
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      return okJson({ results: [] });
+    }) as unknown as typeof fetch;
+
+    const res = mockRes();
+    await researchHandler(mockReq({ 'x-ironlog-key': 's3cret' }, { query: 'What is X?' }), res);
+
+    assert.equal(fetchCalls, 0);
+    assert.deepEqual(res.body, {
+      error: { code: 'http_400', message: 'Research is not configured.' },
+    });
+  });
+});
+
+test('extract surfaces unconfigured key without calling upstream', async (t) => {
+  const realFetch = globalThis.fetch;
+  t.after(() => {
+    globalThis.fetch = realFetch;
+  });
+  await withEnv({ APP_SHARED_SECRET: 's3cret', FIRECRAWL_KEY: undefined }, async () => {
+    let fetchCalls = 0;
+    globalThis.fetch = (async () => {
+      fetchCalls += 1;
+      return okJson({ data: { markdown: '# should never arrive' } });
+    }) as unknown as typeof fetch;
+
+    const res = mockRes();
+    await extractHandler(
+      mockReq(
+        { 'x-ironlog-key': 's3cret' },
+        { url: 'https://good.example/a', allowedUrls: ['https://good.example/a'] },
+      ),
+      res,
+    );
+
+    assert.equal(fetchCalls, 0);
+    assert.deepEqual(res.body, {
+      error: { code: 'http_400', message: 'Research is not configured.' },
+    });
+  });
 });
 
 test('chat rejects missing fields without calling upstream', async (t) => {

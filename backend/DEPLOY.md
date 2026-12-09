@@ -40,3 +40,5 @@ openssl rand -hex 32
 (Alternative: `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"`.
 Paste the output as `APP_SHARED_SECRET` in the Vercel dashboard and in the app's
 backend config, then Redeploy.)
+
+The server re-checks `url ∈ allowedUrls` but trusts the client-supplied list (single-user design, not a protection against a malicious caller).

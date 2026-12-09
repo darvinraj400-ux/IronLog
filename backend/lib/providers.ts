@@ -1,3 +1,5 @@
+import { HttpError } from './errors.ts';
+
 export interface ProviderConfig {
   baseUrl: string;
   apiKey: string;
@@ -28,7 +30,7 @@ export function getProvider(name: string): ProviderConfig {
   const prefix = envPrefix(name);
   const baseUrl = process.env[`${prefix}_BASE_URL`];
   const apiKey = process.env[`${prefix}_KEY`];
-  if (!baseUrl || !apiKey) throw new Error(`Unknown provider "${name}".`);
+  if (!baseUrl || !apiKey) throw new HttpError(400, 'http_400', `Unknown provider "${name}".`);
   return {
     baseUrl,
     apiKey,
@@ -52,12 +54,12 @@ export function listProviders(): string[] {
 
 export function getTavilyKey(): string {
   const key = process.env.TAVILY_KEY;
-  if (!key) throw new Error('Research is not configured.');
+  if (!key) throw new HttpError(400, 'http_400', 'Research is not configured.');
   return key;
 }
 
 export function getFirecrawlKey(): string {
   const key = process.env.FIRECRAWL_KEY;
-  if (!key) throw new Error('Research is not configured.');
+  if (!key) throw new HttpError(400, 'http_400', 'Research is not configured.');
   return key;
 }
