@@ -72,7 +72,7 @@ export async function searchTavily(input: { key: string; query: string }): Promi
     try {
       data = (await response.json()) as typeof data;
     } catch {
-      throw new Error(`Research failed (HTTP ${response.status}).`);
+      throw new Error('The research reply was not usable.');
     }
     if (!Array.isArray(data?.results)) {
       return [];

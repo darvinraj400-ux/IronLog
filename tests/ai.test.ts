@@ -329,6 +329,15 @@ test('tavily search maps results and guards the payload', async (t) => {
   stubFetch(() => ({
     ok: true,
     status: 200,
+    json: async () => {
+      throw new SyntaxError('Unexpected token');
+    },
+  }));
+  await assert.rejects(searchTavily({ key: 'k', query: 'q' }), /not usable/);
+
+  stubFetch(() => ({
+    ok: true,
+    status: 200,
     json: async () => ({ results: [] }),
   }));
   assert.deepEqual(await searchTavily({ key: 'k', query: 'q' }), []);
