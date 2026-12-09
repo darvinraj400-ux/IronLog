@@ -77,3 +77,37 @@ functions changes.
 Exact registry code shape, timeout values, provider-list caching, source-view
 rendering (unchanged from app), deploy doc screenshots, test-connection
 semantics against the backend (cheap `GET /api/providers` with the secret).
+
+## Builder-check resolutions (my calls — correct me)
+- Cutover, not dual transport: Settings shows backend URL + backend key +
+  provider dropdown + model field only; the provider API-key, Tavily-key,
+  and Firecrawl-key fields are removed. Old stored keys are left orphaned
+  in SecureStore (never read again, harmless). Approach C's rejected hybrid
+  stays rejected.
+- Launch provider set: `opencode` (OpenAI-compatible + `x-opencode-session`
+  header + `/chat/completions` path), `openai` (plain OpenAI-compatible),
+  plus Tavily search and Firecrawl extract built-ins. Contracts match the
+  existing app clients (`coach-client`, `research.ts`, `extract.ts`).
+- Backend packaging: `backend/` owns its `package.json`/`tsconfig`; Vercel
+  root-directory setting points at it. Timeout budget checked against the
+  Vercel plan docs during planning (60s target, Hobby-compatible or noted).
+- Backend URL contract: stored normalized like endpoint URLs today (trim,
+  strip trailing slashes, no path suffix — routes are fixed). Empty/absent
+  URL behaves exactly like today's unconfigured coach (setup prompt linking
+  to Settings); offline shows the existing offline notice.
+- Schemas: `POST /api/chat { provider, model, system, messages }` →
+  `{ reply }`; `POST /api/research { query, maxResults? }` →
+  `{ results: WebSource[] }` (`{ title, url, snippet, publishedDate }`);
+  `POST /api/extract { url, allowedUrls }` →
+  `{ markdown }` (server re-validates allowlist membership too);
+  `GET /api/providers` → `{ providers: string[] }` (names only, auth still
+  required). Errors: `{ error: { code, message } }` with codes `rejected`
+  (backend auth: 'The backend did not accept the backend key.'; upstream
+  keeps existing strings), `rate_limited`, `unreachable`, `unusable`, and
+  `http_<status>` with the truncated upstream snippet preserved.
+- Secret provisioning: generate locally (`openssl rand -hex 32`), paste
+  into Vercel `APP_SHARED_SECRET` + the app backend-key field. Rotation =
+  change both (env change needs a redeploy — documented).
+- Verification standard: mocked upstream providers (stubbed `fetch`,
+  contract tests) + web pass + bundle = done; live end-to-end stays
+  PENDING the user's real keys, same standard as the coach plan.
