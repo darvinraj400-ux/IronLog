@@ -245,8 +245,9 @@ git commit -m "docs: record AI research verification"
 
 ## Verification Record (2026-12-09)
 
-- `npm test`: TBD (expect 119 + new research tests).
-- `npx tsc --noEmit` / `npx expo lint` / `npx expo-doctor`: TBD.
-- Android entry bundle: TBD (HTTP 200 + module count).
-- Browser pass (dev web target, port 8082): TBD — six tabs, zero console errors; live grounding PENDING user keys (their device + their Tavily/Firecrawl keys).
+- `npm test`: 126 pass / 0 fail / 0 skipped (baseline 119 + 7 new research tests: key save/read/clear, key-error redaction, Tavily map+payload guard, citation order/drop, query+goal line, sources block, allowlisted extract).
+- `npx tsc --noEmit`: clean (no output, exit 0). `npx expo lint`: clean (no output, exit 0).
+- `npx expo-doctor`: 19/20 — one check failed (packages vs SDK 58: `react-native-screens 4.30.1` vs `~4.31.0`; patch drift on `@expo/ui`, `expo`, `expo-router`, `expo-secure-store`, `expo-status-bar`). Pre-existing on `master` (`git diff master -- package.json package-lock.json` empty; Tasks 1–5 add no deps, plain fetch only), so left untouched as out of scope — run `npx expo install --check` separately to resolve.
+- Android entry bundle: HTTP 200, 6,891,160 bytes, 1432 `__d(` modules (`node_modules/expo-router/entry.bundle?platform=android&dev=true&hot=false`, dev server on port 8082; port 8081 verified free and unused).
+- Browser pass (dev web target, port 8082): all six routes (`/`, `/workout`, `/exercises`, `/history`, `/coach`, `/settings`) rendered real content with the correct tab selected; zero console errors at level `error` on every route. Coach shows the no-key setup path; no research fetch fires without a Tavily key (pinned by Task 5 tests). Live Tavily/Firecrawl grounding PENDING user keys (their device + their Tavily/Firecrawl keys) — not exercised, no user keys available.
 - Physical-device checks: PENDING user device evidence; do not claim it.
