@@ -1,5 +1,13 @@
 # IronLog AI backend — deploy notes
 
+## Import convention (read this before touching imports)
+
+Source files use `.ts` relative import specifiers (keeps local `node --test`
+and `tsc` green). Vercel compiles each serverless file separately, so the
+deployed code needs `.js` specifiers — `npm run vercel-build` rewrites them
+in place during the build (`scripts/fix-imports.js`, covered by
+`tests/fix-imports.test.ts`). Never hand-write `.js` imports in source.
+
 Serverless functions in `backend/api/` (`chat`, `research`, `extract`, `providers`),
 backed by `backend/lib/` (provider registry, auth, error envelope). Zero runtime
 dependencies — only Node built-ins (`fetch`, `AbortController`).
